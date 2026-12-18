@@ -41,3 +41,44 @@ def test_call_lifetime(monkeypatch):
         "answered":{"status":"answered","created_ts":time.time()}})
     assert calls.get_pending_internet_call("old")["status"] == "expired"
     assert calls.mark_internet_call_status("answered","declined")["status"] == "answered"
+
+
+def test_ws_live_handshake(tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+    from fastapi.testclient import TestClient
+    from backend import config, database, main as main_mod
+    from backend.services import gemini_live
+
+    db_file = tmp_path / "live_ws.db"
+    database.init_db(db_file)
+    monkeypatch.setattr(database, "DB_PATH", db_file)
+    monkeypatch.setenv("CRUCI_ACCESS_PIN", "030627")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(config, "SETTINGS_JSON_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(main_mod, "SECRET_FILE", tmp_path / ".secret")
+
+    class FakeSession:
+        async def receive(self):
+            import asyncio
+            await asyncio.Event().wait()
+            if False:
+                yield None
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            self.aio = self
+            self.live = self
+
+        @asynccontextmanager
+        async def connect(self, **kwargs):
+            assert "REMINDER: Execute required Mac/browser tool calls FIRST" in kwargs["config"].system_instruction.parts[0].text
+            yield FakeSession()
+
+    monkeypatch.setattr(gemini_live.genai, "Client", FakeClient)
+
+    tok = main_mod.make_session_token("030627")
+    with TestClient(main_mod.app) as client:
+        with client.websocket_connect(f"/ws/live?device=Mac&client_id=test&token={tok}") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+            assert ready["model"] == "gemini-4-live"

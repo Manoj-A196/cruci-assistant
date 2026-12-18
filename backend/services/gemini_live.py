@@ -191,7 +191,7 @@ async def handle_live_websocket(
         )
 
     sys_prompt = apply_voice_delivery(sys_prompt, prefs)
-    if mode != "phone":
+    if not call_id:
         sys_prompt += "\nREMINDER: Execute required Mac/browser tool calls FIRST and confirm ok=true before saying an action is done."
     live_config = _build_live_config(prefs, sys_prompt)
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
