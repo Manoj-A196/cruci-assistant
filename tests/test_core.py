@@ -65,7 +65,8 @@ def test_gemini_tools_and_live_config():
     assert live_cfg.context_window_compression is not None
     assert live_cfg.proactivity.proactive_video is True
     assert live_cfg.thinking_config is not None
-    assert str(live_cfg.thinking_config.thinking_level).endswith("MINIMAL")
+    assert str(live_cfg.thinking_config.thinking_level).endswith("LOW")
+    assert str(_build_live_config(config.AssistantPreferences(thinking_level="minimal"), "x").thinking_config.thinking_level).endswith("MINIMAL")
     assert live_cfg.realtime_input_config is not None
     assert all(str(d.behavior).endswith("BLOCKING") for d in live_cfg.tools[0].function_declarations)
 

@@ -51,6 +51,33 @@ def test_coordinates(control):
     assert not mac.mouse_action("click",1440,900)["ok"]
 
 
+def test_scroll_validation_and_real_verification(control, monkeypatch):
+    zero_err = mac.mouse_action("scroll", scroll_amount=0)
+    assert zero_err["ok"] is False
+
+    ok_mock = mac.mouse_action("scroll", x=220, y=500, scroll_amount=-8, coordinate_space="normalized")
+    assert ok_mock["ok"] is True
+    control.scroll.assert_called_once_with(-8, x=317, y=450)
+
+    monkeypatch.setattr(mac, "input_gui", lambda: type("FakePyAutoGUI", (), {
+        "__name__": "pyautogui",
+        "size": staticmethod(lambda: (1440, 900)),
+    })())
+    scroll_modes = []
+    monkeypatch.setattr(mac, "_mac_quartz_scroll", lambda amt, x, y, use_pixel=True: scroll_modes.append(use_pixel))
+
+    same = bytes([100] * (96 * 96))
+    monkeypatch.setattr(mac, "_scroll_region_bytes", lambda x, y, w, h: same)
+    stuck = mac.mouse_action("scroll", x=700, y=500, scroll_amount=-8, coordinate_space="normalized")
+    assert stuck["ok"] is False and stuck["scrolled"] is False
+    assert scroll_modes == [True, False]
+
+    seq = iter([same, bytes([150] * (96 * 96))])
+    monkeypatch.setattr(mac, "_scroll_region_bytes", lambda x, y, w, h: next(seq))
+    moved = mac.mouse_action("scroll", x=700, y=500, scroll_amount=-8, coordinate_space="normalized")
+    assert moved["ok"] is True and moved["scrolled"] is True
+
+
 def test_label(control,monkeypatch):
     monkeypatch.setattr(mac,"labels",lambda title:[dict(text="Choose",x=220,y=54)])
     assert mac.read_screen_text()["text"]=="Choose"

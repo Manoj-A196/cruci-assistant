@@ -311,10 +311,12 @@ def _cg_onscreen_windows() -> list[dict]:
         for w in wins:
             if w.get("kCGWindowLayer") != 0:
                 continue
+            b = w.get("kCGWindowBounds") or {}
             out.append({
                 "owner": _clean_app_name(str(w.get("kCGWindowOwnerName") or "")),
                 "name": _clean_app_name(str(w.get("kCGWindowName") or "")),
                 "pid": w.get("kCGWindowOwnerPID"),
+                "bounds": (int(b.get("X", 0)), int(b.get("Y", 0)), int(b.get("Width", 0)), int(b.get("Height", 0))),
             })
         return out
     except Exception:
@@ -646,19 +648,135 @@ def click_ui_element(text,window_title="",double_click=False,occurrence=1,verify
     return mouse_action("double_click" if double_click else "click",point["x"],point["y"])
 
 
+def _default_window_point(window_title: str, w: int, h: int) -> tuple[int, int]:
+    try:
+        _, front_pid, _ = _frontmost_app_info()
+        wins = _cg_onscreen_windows()
+        candidates = []
+        for win in wins:
+            bx, by, bw, bh = win.get("bounds", (0, 0, 0, 0))
+            if bw < 120 or bh < 120:
+                continue
+            if window_title and _matches_target(window_title, win.get("owner", ""), [win.get("name", "")]):
+                candidates.append((bw * bh, bx, by, bw, bh))
+            elif front_pid is not None and win.get("pid") == front_pid:
+                candidates.append((bw * bh, bx, by, bw, bh))
+        if candidates:
+            _, bx, by, bw, bh = max(candidates, key=lambda r: r[0])
+            cx = max(0, min(w - 1, bx + bw // 2))
+            cy = max(0, min(h - 1, by + bh // 2))
+            return cx, cy
+    except Exception:
+        pass
+    return w // 2, h // 2
+
+
+def _scroll_region_bytes(x: int, y: int, w: int, h: int) -> bytes | None:
+    try:
+        img = frame()
+        left = max(0, min(img.width - 10, int((x - 260) * img.width / max(1, w))))
+        top = max(0, min(img.height - 10, int((y - 260) * img.height / max(1, h))))
+        right = max(left + 10, min(img.width, int((x + 260) * img.width / max(1, w))))
+        bottom = max(top + 10, min(img.height, int((y + 260) * img.height / max(1, h))))
+        crop = img.crop((left, top, right, bottom)).convert("L").resize((96, 96))
+        return crop.tobytes()
+    except Exception:
+        return None
+
+
+def _scroll_changed(before: bytes | None, after: bytes | None) -> bool:
+    if before is None or after is None or len(before) != len(after):
+        return True
+    changed = sum(1 for a, b in zip(before, after) if abs(a - b) >= 6)
+    return changed >= 20
+
+
+def _mac_quartz_scroll(amount: int, x: int, y: int, use_pixel: bool = True) -> None:
+    import Quartz as q
+
+    src = q.CGEventSourceCreate(q.kCGEventSourceStateHIDSystemState)
+    move = q.CGEventCreateMouseEvent(src, q.kCGEventMouseMoved, (float(x), float(y)), q.kCGMouseButtonLeft)
+    q.CGEventPost(q.kCGHIDEventTap, move)
+    time.sleep(0.04)
+
+    sign = 1 if amount > 0 else -1
+    if use_pixel:
+        total_px = min(960, abs(amount) * 44) if abs(amount) <= 25 else min(1200, abs(amount))
+        step_px = 32
+        steps = max(2, (total_px + step_px - 1) // step_px)
+        rem = total_px
+        for idx in range(steps):
+            chunk = min(step_px, rem)
+            rem -= chunk
+            ev = q.CGEventCreateScrollWheelEvent(src, q.kCGScrollEventUnitPixel, 1, sign * chunk)
+            q.CGEventSetIntegerValueField(ev, q.kCGScrollWheelEventIsContinuous, 1)
+            phase = q.kCGScrollPhaseBegan if idx == 0 else q.kCGScrollPhaseChanged
+            q.CGEventSetIntegerValueField(ev, q.kCGScrollWheelEventScrollPhase, phase)
+            q.CGEventPost(q.kCGHIDEventTap, ev)
+            time.sleep(0.012)
+        end_ev = q.CGEventCreateScrollWheelEvent(src, q.kCGScrollEventUnitPixel, 1, 0)
+        q.CGEventSetIntegerValueField(end_ev, q.kCGScrollWheelEventIsContinuous, 1)
+        q.CGEventSetIntegerValueField(end_ev, q.kCGScrollWheelEventScrollPhase, q.kCGScrollPhaseEnded)
+        q.CGEventPost(q.kCGHIDEventTap, end_ev)
+    else:
+        ticks = max(4, min(14, abs(amount) if abs(amount) <= 25 else max(4, abs(amount) // 40)))
+        for _ in range(ticks):
+            ev = q.CGEventCreateScrollWheelEvent(src, q.kCGScrollEventUnitLine, 1, sign * 2)
+            q.CGEventPost(q.kCGHIDEventTap, ev)
+            time.sleep(0.016)
+    time.sleep(0.08)
+
+
 @desktop
-def mouse_action(action,x=None,y=None,button="left",scroll_amount=0,coordinate_space="screen",verify_screen=True):
+def mouse_action(action,x=None,y=None,button="left",scroll_amount=0,coordinate_space="screen",verify_screen=True,window_title=""):
+    if window_title:
+        require_front(window_title)
     g = input_gui()
+    w, h = g.size()
+    is_real_mac = getattr(g, "__name__", "") == "pyautogui"
     if x is not None or y is not None:
-        w,h = g.size()
-        if coordinate_space=="normalized":
-            x,y = round(x*(w-1)/1000),round(y*(h-1)/1000)
-        if not (0<=x<w and 0<=y<h):
+        if x is not None and coordinate_space == "normalized":
+            x = round(x * (w - 1) / 1000)
+        if y is not None and coordinate_space == "normalized":
+            y = round(y * (h - 1) / 1000)
+        if x is None or y is None:
+            dx, dy = _default_window_point(window_title, w, h)
+            x = dx if x is None else x
+            y = dy if y is None else y
+        if not (0 <= x < w and 0 <= y < h):
             raise ValueError("Outside primary display")
     if action=="move":
         g.moveTo(x,y,duration=.15)
     elif action=="scroll":
-        g.scroll(int(scroll_amount),x=x,y=y)
+        amt = int(scroll_amount or 0)
+        if amt == 0:
+            raise ValueError("Pass a non-zero scroll_amount (negative=down, positive=up, e.g. -8 down, 8 up).")
+        if x is None or y is None:
+            x, y = _default_window_point(window_title, w, h)
+        if not is_real_mac:
+            g.scroll(amt, x=x, y=y)
+            return dict(ok=True, x=x, y=y, scroll_amount=amt)
+        before = _scroll_region_bytes(x, y, w, h) if verify_screen else None
+        _mac_quartz_scroll(amt, x, y, use_pixel=True)
+        after = _scroll_region_bytes(x, y, w, h) if verify_screen else None
+        moved = _scroll_changed(before, after)
+        if not moved:
+            _mac_quartz_scroll(amt, x, y, use_pixel=False)
+            after2 = _scroll_region_bytes(x, y, w, h) if verify_screen else None
+            moved = _scroll_changed(before, after2)
+        if not moved:
+            return dict(
+                ok=False,
+                x=x,
+                y=y,
+                scroll_amount=amt,
+                scrolled=False,
+                error=(
+                    "Screen under (x, y) did not move after scrolling. Focus the target app, aim (x, y) inside "
+                    "its scrollable pane (in WhatsApp: x=220,y=500 for chat list, x=700,y=500 for messages), or check if already at top/bottom."
+                ),
+            )
+        return dict(ok=True, x=x, y=y, scroll_amount=amt, scrolled=True)
     elif action in ("click","double_click","right_click"):
         g.click(x,y,clicks=2 if action=="double_click" else 1,interval=.08,
                 button="right" if action=="right_click" else button)

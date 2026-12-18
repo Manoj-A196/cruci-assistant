@@ -126,7 +126,11 @@ def get_gemini_tools(
         ),
         types.FunctionDeclaration(
             name="mouse_action",
-            description="Control mouse: move, click, double_click, right_click, scroll. Prefer click_ui_element.",
+            description=(
+                "Control mouse: move, click, double_click, right_click, scroll. Prefer click_ui_element for clicking. "
+                "For scroll: always pass non-zero scroll_amount (negative down like -8, positive up like 8) and point x,y over the scrollable pane "
+                "(WhatsApp chat list: x=220,y=500; WhatsApp chat messages: x=700,y=500 with coordinate_space='normalized'). Check scrolled=true."
+            ),
             parameters={
                 "type": "OBJECT",
                 "properties": {
@@ -141,7 +145,8 @@ def get_gemini_tools(
                         "description": "'normalized' (0-1000) or 'screen'",
                     },
                     "button": {"type": "STRING", "description": "left or right"},
-                    "scroll_amount": {"type": "INTEGER", "description": "Positive up, negative down"},
+                    "scroll_amount": {"type": "INTEGER", "description": "Non-zero integer: positive=up (e.g. 8), negative=down (e.g. -8)"},
+                    "window_title": {"type": "STRING", "description": "Optional Mac app name (e.g. 'WhatsApp', 'Brave Browser') to focus before scrolling/clicking"},
                 },
                 "required": ["action"],
             },

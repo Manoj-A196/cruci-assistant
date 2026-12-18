@@ -221,6 +221,9 @@ async def _run_session(ws_url: str, device_name: str) -> None:
             meta = ""
             if tool_name == "keyboard_action" and isinstance(args, dict):
                 meta = f"({args.get('action')}, keys={args.get('keys')}, text_len={len(str(args.get('text') or ''))})"
+            elif tool_name == "mouse_action" and isinstance(args, dict):
+                scr = result.get("scrolled") if isinstance(result, dict) and "scrolled" in result else None
+                meta = f"({args.get('action')}, x={args.get('x')}, y={args.get('y')}, amt={args.get('scroll_amount')}, win={args.get('window_title')!r}{f', scrolled={scr}' if scr is not None else ''})"
             elif tool_name in ("open_app_or_file", "manage_window", "click_ui_element", "list_ui_elements", "read_screen_text") and isinstance(args, dict):
                 primary = args.get("action") or args.get("target") or args.get("text") or ""
                 wt = args.get("window_title")

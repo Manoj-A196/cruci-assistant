@@ -56,14 +56,15 @@ def _build_live_config(
     elif prefs.language_mode == "english":
         speech_kwargs["language_code"] = "en-US"
 
-    tl = (getattr(prefs, "thinking_level", "none") or "none").lower().strip()
-    use_bg_thinking = tl in ("low", "medium", "high")
+    tl = (getattr(prefs, "thinking_level", "low") or "low").lower().strip()
+    if tl in ("", "none"):
+        tl = "low"
 
     kwargs: dict[str, Any] = {
         "response_modalities": ["AUDIO"],
         "tools": get_gemini_tools(
             include_background_launcher=True,
-            live_blocking=not use_bg_thinking,
+            live_blocking=True,
         ),
         "speech_config": types.SpeechConfig(**speech_kwargs),
         "system_instruction": types.Content(
@@ -74,7 +75,7 @@ def _build_live_config(
     fields = getattr(types.LiveConnectConfig, "model_fields", {})
     if "thinking_config" in fields and hasattr(types, "ThinkingConfig"):
         kwargs["thinking_config"] = types.ThinkingConfig(
-            thinking_level=tl if use_bg_thinking else "minimal"
+            thinking_level=tl if tl in ("minimal", "low", "medium", "high") else "low"
         )
     if (
         "realtime_input_config" in fields
@@ -179,8 +180,8 @@ async def handle_live_websocket(
 
     continuity = await asyncio.to_thread(
         get_continuity_context,
-        limit_messages=4,
-        limit_activity=4,
+        limit_messages=10,
+        limit_activity=8,
         local_first=True,
     )
     if continuity:

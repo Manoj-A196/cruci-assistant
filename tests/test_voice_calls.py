@@ -85,3 +85,13 @@ def test_ws_live_handshake(tmp_path, monkeypatch):
             ws.send_json({"type": "keepalive"})
             pong = ws.receive_json()
             assert pong["type"] == "pong"
+
+
+def test_live_thinking_upgrade_and_blocking():
+    from backend.config import AssistantPreferences
+    from backend.services.gemini_live import _build_live_config
+
+    assert AssistantPreferences().thinking_level == "low"
+    prefs = AssistantPreferences(thinking_level="none")
+    cfg = _build_live_config(prefs, "test")
+    assert str(cfg.thinking_config.thinking_level).lower().endswith("low")
