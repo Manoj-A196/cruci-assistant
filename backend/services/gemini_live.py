@@ -485,7 +485,11 @@ async def handle_live_websocket(
                         if sc.model_turn:
                             for part in sc.model_turn.parts or []:
                                 if part.inline_data and part.inline_data.data:
-                                    await safe_send_bytes(part.inline_data.data)
+                                    raw_audio = part.inline_data.data
+                                    if isinstance(raw_audio, str):
+                                        raw_audio = base64.b64decode(raw_audio)
+                                    if raw_audio:
+                                        await safe_send_bytes(bytes(raw_audio))
                                 elif part.text:
                                     queue_flush_buffers(flush_user=True, flush_cruci=False)
                                     if not got_out_transcript:

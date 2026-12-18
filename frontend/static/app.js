@@ -16,13 +16,21 @@
       lock.addEventListener("release", () => { if (screenLock === lock) screenLock = null; });
     } catch (_) {}
   }
-  function resumeVoice() {
-    if (!isLiveActive || document.hidden) return;
+  function resumeVoice(fromGesture = false) {
+    if ((!isLiveActive && !starting) || document.hidden) return;
     keepAwake();
-    if (playCtx && playCtx.state !== "running") playCtx.resume().catch(() => {});
+    if (playCtx && playCtx.state !== "running") {
+      ensurePlayContext(fromGesture);
+    } else if (fromGesture) {
+      ensurePlayContext(true);
+    }
+    if (captureCtx && captureCtx !== playCtx && captureCtx.state !== "running") {
+      captureCtx.resume().catch(() => {});
+    }
   }
-  document.addEventListener("visibilitychange", resumeVoice);
-  document.addEventListener("pointerdown", resumeVoice, {passive:true});
+  document.addEventListener("visibilitychange", () => resumeVoice(false));
+  document.addEventListener("pointerdown", () => resumeVoice(true), {passive:true});
+  document.addEventListener("keydown", () => resumeVoice(true), {passive:true});
   let isMuted = false;
   let micStream = null;
   let captureCtx = null;
@@ -31,8 +39,11 @@
   let scriptProcessorNode = null;
 
   let playCtx = null;
+  let playGain = null;
   let nextPlayTime = 0;
   let activeSources = [];
+  let pendingPcmChunks = [];
+  let audioUnlockWarned = false;
 
   let pcVisionTimer = null;
   let camStream = null;
@@ -309,6 +320,7 @@
 
   // --- Audio Playback (24kHz PCM16 with instant barge-in clear) ---
   function setIosAudioSession(mode) {
+    if (deviceLabel !== "iPhone / iOS") return;
     try {
       if (navigator.audioSession && navigator.audioSession.type !== mode) {
         navigator.audioSession.type = mode;
@@ -316,26 +328,80 @@
     } catch (_) {}
   }
 
-  function ensurePlayContext() {
+  function _createAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    try {
+      return new AudioCtx({ latencyHint: "interactive" });
+    } catch (_) {
+      return new AudioCtx();
+    }
+  }
+
+  function _unlockPlayContextGraph() {
+    if (!playCtx || !playGain) return;
+    try {
+      const silent = playCtx.createBuffer(1, 1, 24000);
+      const src = playCtx.createBufferSource();
+      src.buffer = silent;
+      src.connect(playGain);
+      src.start(0);
+    } catch (_) {}
+  }
+
+  function flushPendingPcm() {
+    if (!playCtx || playCtx.state !== "running" || !pendingPcmChunks.length) return;
+    audioUnlockWarned = false;
+    const queued = pendingPcmChunks.splice(0, pendingPcmChunks.length);
+    for (const buf of queued) {
+      schedulePCM24k(buf);
+    }
+  }
+
+  function ensurePlayContext(unlock = false) {
     if (!playCtx || playCtx.state === "closed") {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        playCtx = new AudioCtx();
+      playCtx = _createAudioContext();
+      playGain = null;
+      if (playCtx) {
+        playCtx.onstatechange = () => {
+          if (playCtx && playCtx.state === "running") {
+            flushPendingPcm();
+          }
+        };
       }
     }
+    if (playCtx && !playGain) {
+      playGain = playCtx.createGain();
+      playGain.gain.value = 1.0;
+      playGain.connect(playCtx.destination);
+      window.cruciAura?.output(playGain);
+    }
+    if (playCtx && unlock) {
+      _unlockPlayContextGraph();
+    }
     if (playCtx && playCtx.state !== "running") {
-      playCtx.resume().catch(() => {});
+      playCtx.resume().then(() => flushPendingPcm()).catch(() => {});
     }
   }
 
   function ensureCaptureContext() {
     setIosAudioSession("play-and-record");
-    ensurePlayContext();
-    captureCtx = playCtx;
+    ensurePlayContext(true);
+    if (deviceLabel === "iPhone / iOS") {
+      captureCtx = playCtx;
+      return;
+    }
+    if (!captureCtx || captureCtx.state === "closed" || captureCtx === playCtx) {
+      captureCtx = _createAudioContext();
+    }
+    if (captureCtx && captureCtx.state !== "running") {
+      captureCtx.resume().catch(() => {});
+    }
   }
 
   function clearPlaybackQueue() {
     window.cruciAura?.interrupt();
+    pendingPcmChunks = [];
     for (const src of activeSources) {
       try { src.stop(); } catch (_) {}
     }
@@ -345,13 +411,13 @@
     }
   }
 
-  function enqueuePCM24k(arrayBuffer) {
-    ensurePlayContext();
-    const int16 = new Int16Array(arrayBuffer);
-    if (int16.length === 0) return;
+  function schedulePCM24k(arrayBuffer) {
+    const sampleCount = Math.floor((arrayBuffer?.byteLength || 0) / 2);
+    if (sampleCount <= 0 || !playCtx || !playGain) return;
 
-    const float32 = new Float32Array(int16.length);
-    for (let i = 0; i < int16.length; i++) {
+    const int16 = new Int16Array(arrayBuffer, 0, sampleCount);
+    const float32 = new Float32Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
       float32[i] = int16[i] / 32768.0;
     }
     const audioBuf = playCtx.createBuffer(1, float32.length, 24000);
@@ -359,11 +425,10 @@
 
     const source = playCtx.createBufferSource();
     source.buffer = audioBuf;
-    source.connect(playCtx.destination);
-    window.cruciAura?.output(source);
+    source.connect(playGain);
 
     const now = playCtx.currentTime;
-    if (nextPlayTime < now + 0.02) {
+    if (!Number.isFinite(nextPlayTime) || nextPlayTime < now + 0.01 || nextPlayTime > now + 15) {
       nextPlayTime = now + 0.04;
     }
     source.start(nextPlayTime);
@@ -372,10 +437,28 @@
     activeSources.push(source);
     source.onended = () => {
       activeSources = activeSources.filter((s) => s !== source);
-      if (activeSources.length === 0 && isLiveActive) {
+      if (activeSources.length === 0 && isLiveActive && !pendingPcmChunks.length) {
         setOrbState("listening", "Listening (Tamil / English)...");
       }
     };
+  }
+
+  function enqueuePCM24k(arrayBuffer) {
+    ensurePlayContext(false);
+    if (!playCtx || !playGain || !arrayBuffer || arrayBuffer.byteLength < 2) return;
+    if (playCtx.state !== "running") {
+      if (pendingPcmChunks.length >= 120) pendingPcmChunks.shift();
+      pendingPcmChunks.push(arrayBuffer.slice(0));
+      if (!audioUnlockWarned) {
+        audioUnlockWarned = true;
+        setOrbState("speaking", "Tap anywhere to unmute CRUCI voice");
+        appendMsg("tool", "🔇 Browser paused speaker playback — click or tap anywhere to hear CRUCI.");
+      }
+      playCtx.resume().then(() => flushPendingPcm()).catch(() => {});
+      return;
+    }
+    flushPendingPcm();
+    schedulePCM24k(arrayBuffer);
   }
 
   // --- Live Session (Gemini Live API over WebSocket) ---
@@ -423,8 +506,10 @@
     } catch (err) {
       if (attempt !== voiceAttempt) return;
       starting = false;
-      $("toggle-live-btn").textContent = "Start Live Voice";
-      if (captureCtx) { try { captureCtx.close(); } catch (_) {} captureCtx = null; }
+      $("toggle-live-btn").textContent = "Start live voice";
+      if (captureCtx && captureCtx !== playCtx) { try { captureCtx.close(); } catch (_) {} }
+      if (playCtx) { try { playCtx.close(); } catch (_) {} }
+      captureCtx = null; playCtx = null; playGain = null;
       setIosAudioSession("playback");
       setOrbState("", "Allow microphone access for CRUCI in Safari, then tap Start Live Voice.");
       appendMsg("tool", "Mic error: " + err.message);
@@ -444,8 +529,10 @@
     }, 35000);
     const startMic = async () => {
       try {
-        ensurePlayContext();
         ensureCaptureContext();
+        if (playCtx && playCtx.state === "suspended") {
+          playCtx.resume().then(() => flushPendingPcm()).catch(() => {});
+        }
         if (captureCtx && captureCtx.state === "suspended") {
           await captureCtx.resume();
         }
@@ -505,11 +592,18 @@
       }
     };
 
-    liveWs.onmessage = (ev) => {
+    liveWs.onmessage = async (ev) => {
       if (socket !== liveWs) return;
       if (ev.data instanceof ArrayBuffer) {
         setOrbState("speaking", "CRUCI speaking...");
         enqueuePCM24k(ev.data);
+        return;
+      }
+      if (typeof Blob !== "undefined" && ev.data instanceof Blob) {
+        const buf = await ev.data.arrayBuffer();
+        if (socket !== liveWs) return;
+        setOrbState("speaking", "CRUCI speaking...");
+        enqueuePCM24k(buf);
         return;
       }
       let msg;
@@ -581,13 +675,15 @@
     if (scriptProcessorNode) { try { scriptProcessorNode.disconnect(); } catch (_) {} scriptProcessorNode = null; }
     if (captureGain) { try { captureGain.disconnect(); } catch (_) {} captureGain = null; }
     if (captureCtx) { try { captureCtx.close(); } catch (_) {} captureCtx = null; }
+    if (playGain) { try { playGain.disconnect(); } catch (_) {} playGain = null; }
+    if (playCtx && playCtx.state !== "closed") { try { playCtx.close(); } catch (_) {} }
     setIosAudioSession("playback");
     if (micStream) {
       micStream.getTracks().forEach((t) => t.stop());
       micStream = null;
     }
     window.cruciAura?.reset();
-    playCtx = null; nextPlayTime = 0;
+    playCtx = null; nextPlayTime = 0; pendingPcmChunks = []; audioUnlockWarned = false;
     if (!fromClose && liveWs && liveWs.readyState <= WebSocket.OPEN) {
       liveWs.close();
     }
@@ -689,6 +785,7 @@
     currentCRUCIMsgEl = null;
 
     if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+      ensurePlayContext(true);
       liveWs.send(JSON.stringify({ type: "text", text }));
       return;
     }
