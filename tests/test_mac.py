@@ -59,6 +59,24 @@ def test_label(control,monkeypatch):
     assert control.click.call_args.args==(220,54)
 
 
+def test_click_ui_element_invisible_truncated_and_underscores(control, monkeypatch):
+    monkeypatch.setattr(
+        mac,
+        "labels",
+        lambda title: [
+            dict(text="\u200eChaitanya\u200e Kutty", x=120, y=210),
+            dict(text="CSA63_MCQ_Question...", x=340, y=420),
+            dict(text="C03 MCQ.pdf", x=340, y=500),
+        ],
+    )
+    assert mac.click_ui_element("Chaitanya Kutty")["ok"] is True
+    assert control.click.call_args.args == (120, 210)
+    assert mac.click_ui_element("CSA63_MCQ_Question_Bank.docx")["ok"] is True
+    assert control.click.call_args.args == (340, 420)
+    assert mac.click_ui_element("CO3 MCQ.pdf")["ok"] is True
+    assert control.click.call_args.args == (340, 500)
+
+
 def test_open(control,monkeypatch):
     run = Mock()
     monkeypatch.setattr(mac.subprocess,"run",run)

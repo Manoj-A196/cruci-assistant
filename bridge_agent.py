@@ -159,7 +159,12 @@ async def _run_session(ws_url: str, device_name: str) -> None:
     stream_state = {"enabled": False, "fps": 1.0}
     send_lock = asyncio.Lock()
 
-    async with websockets.connect(ws_url, max_size=8 * 1024 * 1024, ping_interval=None) as ws:
+    async with websockets.connect(
+        ws_url,
+        max_size=8 * 1024 * 1024,
+        ping_interval=20,
+        ping_timeout=15,
+    ) as ws:
         async def send_json(payload: dict[str, Any]) -> None:
             async with send_lock:
                 await ws.send(json.dumps(payload))
@@ -184,7 +189,7 @@ async def _run_session(ws_url: str, device_name: str) -> None:
             last_thumb: bytes | None = None
             while True:
                 if stream_state["enabled"]:
-                    shot = await asyncio.to_thread(pc_tools.capture_preview_frame, 1280, 68)
+                    shot = await asyncio.to_thread(pc_tools.capture_preview_frame, 1440, 76)
                     if shot:
                         thumb = shot.get("thumb")
                         changed = (
@@ -250,17 +255,17 @@ async def _run_session(ws_url: str, device_name: str) -> None:
 
 async def run_forever(ws_url: str, device_name: str) -> None:
     """Keep the Mac bridge connected with bounded exponential backoff on disconnects."""
-    backoff = 2.0
+    backoff = 1.0
     while True:
         try:
             await _run_session(ws_url, device_name)
-            backoff = 2.0
+            backoff = 1.0
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             print(f"Bridge disconnected ({exc}). Retrying in {backoff:.0f}s...")
         await asyncio.sleep(backoff)
-        backoff = min(30.0, backoff * 1.6)
+        backoff = min(20.0, backoff * 1.5)
 
 
 def main() -> None:

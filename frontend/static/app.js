@@ -5,7 +5,8 @@
   let liveWs = null;
   let isLiveActive = false;
   let starting = false, voiceAttempt = 0, voiceTimeout, ringTimeout;
-  let voiceError = "";
+  let voiceError = "", liveKeepaliveTimer = null, liveReconnectTimer = null;
+  let userStoppedVoice = false, liveReconnectCount = 0, liveFatalError = false;
   let screenLock;
   async function keepAwake() {
     if (!isLiveActive || document.hidden || screenLock || !navigator.wakeLock) return;
@@ -484,6 +485,10 @@
     const attempt = ++voiceAttempt;
     starting = true;
     voiceError = "";
+    userStoppedVoice = false;
+    liveFatalError = false;
+    liveReconnectCount = 0;
+    if (liveReconnectTimer) { clearTimeout(liveReconnectTimer); liveReconnectTimer = null; }
     $("toggle-live-btn").textContent = "Cancel";
     setOrbState("working", callId ? "Answering 2-Way Call..." : "Connecting to CRUCI Live...");
 
@@ -501,7 +506,11 @@
       if (attempt !== voiceAttempt) { stream.getTracks().forEach(t => t.stop()); return; }
       micStream = stream;
       micStream.getAudioTracks()[0].onended = () => {
-        if (attempt === voiceAttempt) { voiceError = "Microphone interrupted. Tap Start Live Voice again."; stopLiveSession(); }
+        if (attempt === voiceAttempt) {
+          userStoppedVoice = true;
+          voiceError = "Microphone interrupted. Tap Start Live Voice again.";
+          stopLiveSession();
+        }
       };
     } catch (err) {
       if (attempt !== voiceAttempt) return;
@@ -516,27 +525,16 @@
       return;
     }
 
-    const params = new URLSearchParams();
-    if (callId) params.set("call_id", callId);
-    params.set("device", deviceLabel);
-    params.set("client_id", tabClientId);
-    liveWs = new WebSocket(wsUrl(`/ws/live?${params.toString()}`));
-    liveWs.binaryType = "arraybuffer";
-
-    const socket = liveWs;
-    voiceTimeout = setTimeout(() => {
-      if (socket === liveWs && starting) { voiceError = "Call timed out. Tap Start Live Voice to retry."; stopLiveSession(); }
-    }, 35000);
     const startMic = async () => {
-      try {
-        ensureCaptureContext();
-        if (playCtx && playCtx.state === "suspended") {
-          playCtx.resume().then(() => flushPendingPcm()).catch(() => {});
-        }
-        if (captureCtx && captureCtx.state === "suspended") {
-          await captureCtx.resume();
-        }
-        if (socket !== liveWs) return;
+      ensureCaptureContext();
+      if (playCtx && playCtx.state === "suspended") {
+        playCtx.resume().then(() => flushPendingPcm()).catch(() => {});
+      }
+      if (captureCtx && captureCtx.state === "suspended") {
+        await captureCtx.resume();
+      }
+      if (attempt !== voiceAttempt || userStoppedVoice) return;
+      if (!workletNode && !scriptProcessorNode) {
         const source = captureCtx.createMediaStreamSource(micStream);
         window.cruciAura?.input(source);
         captureGain = captureCtx.createGain();
@@ -546,12 +544,12 @@
         if (captureCtx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
           try {
             await captureCtx.audioWorklet.addModule("/static/audio-processor.js?v=5");
-            if (socket !== liveWs) return;
+            if (attempt !== voiceAttempt || userStoppedVoice) return;
             workletNode = new AudioWorkletNode(captureCtx, "cruci-pcm-processor", {
               processorOptions: { targetRate: 16000 },
             });
             workletNode.port.onmessage = (ev) => {
-              if (!isMuted && liveWs === socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 64000) {
+              if (!isMuted && liveWs && liveWs.readyState === WebSocket.OPEN && liveWs.bufferedAmount < 64000) {
                 liveWs.send(ev.data);
               }
             };
@@ -565,7 +563,7 @@
           }
         }
 
-        if (socket !== liveWs) return;
+        if (attempt !== voiceAttempt || userStoppedVoice) return;
         if (!usedWorklet && typeof captureCtx.createScriptProcessor === "function") {
           scriptProcessorNode = captureCtx.createScriptProcessor(2048, 1, 1);
           scriptProcessorNode.onaudioprocess = (ev) => {
@@ -577,92 +575,155 @@
         }
 
         if (!usedWorklet && !scriptProcessorNode) throw Error("No microphone processor available");
-        starting = false;
+      }
+      starting = false;
+      clearTimeout(voiceTimeout);
+      isLiveActive = true;
+      keepAwake();
+      $("toggle-live-btn").textContent = "Stop voice";
+      $("toggle-live-btn").classList.add("active");
+      $("mute-mic-btn").classList.remove("hidden");
+      setOrbState(isMuted ? "" : "listening", isMuted ? "Mic muted" : "Listening (Tamil / English)...");
+    };
+
+    const openLiveSocket = (activeCallId = "") => {
+      if (attempt !== voiceAttempt || userStoppedVoice || !micStream) return;
+      const params = new URLSearchParams();
+      if (activeCallId) params.set("call_id", activeCallId);
+      params.set("device", deviceLabel);
+      params.set("client_id", tabClientId);
+      const socket = new WebSocket(wsUrl(`/ws/live?${params.toString()}`));
+      socket.binaryType = "arraybuffer";
+      liveWs = socket;
+
+      clearTimeout(voiceTimeout);
+      voiceTimeout = setTimeout(() => {
+        if (socket === liveWs && socket.readyState !== WebSocket.OPEN) {
+          try { socket.close(); } catch (_) {}
+        }
+      }, 35000);
+
+      socket.onmessage = async (ev) => {
+        if (socket !== liveWs) return;
+        if (ev.data instanceof ArrayBuffer) {
+          setOrbState("speaking", "CRUCI speaking...");
+          enqueuePCM24k(ev.data);
+          return;
+        }
+        if (typeof Blob !== "undefined" && ev.data instanceof Blob) {
+          const buf = await ev.data.arrayBuffer();
+          if (socket !== liveWs) return;
+          setOrbState("speaking", "CRUCI speaking...");
+          enqueuePCM24k(buf);
+          return;
+        }
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+
+        if (msg.type === "pong") {
+          return;
+        } else if (msg.type === "ready") {
+          const wasReconnect = liveReconnectCount > 0;
+          liveReconnectCount = 0;
+          if (liveKeepaliveTimer) clearInterval(liveKeepaliveTimer);
+          liveKeepaliveTimer = setInterval(() => {
+            if (liveWs === socket && socket.readyState === WebSocket.OPEN) {
+              try { socket.send(JSON.stringify({ type: "keepalive" })); } catch (_) {}
+            }
+          }, 15000);
+          try {
+            await startMic();
+          } catch (err) {
+            if (socket === liveWs) {
+              userStoppedVoice = true;
+              appendMsg("tool", "Audio setup error: " + err.message);
+              stopLiveSession();
+            }
+            return;
+          }
+          const persona = msg.voice === "Sulafat" ? "FRIDAY" : (msg.voice || "");
+          if (wasReconnect) {
+            appendMsg("tool", "✅ Voice link restored.");
+          } else {
+            appendMsg("tool", `Live session ready (${msg.model} · ${msg.language}${persona ? ` · ${persona}` : ""})`);
+          }
+        } else if (msg.type === "reconnecting") {
+          setOrbState("working", msg.message || "Refreshing voice link...");
+        } else if (msg.type === "interrupted") {
+          clearPlaybackQueue();
+          currentCRUCIMsgEl = null;
+          setOrbState("listening", "Listening (interrupted)...");
+        } else if (msg.type === "turn_complete") {
+          currentUserMsgEl = null;
+          currentCRUCIMsgEl = null;
+          if (activeSources.length === 0 && isLiveActive) {
+            setOrbState("listening", "Listening (Tamil / English)...");
+          }
+        } else if (msg.type === "transcript_user") {
+          updateStreamingMsg("user", msg.text || "");
+        } else if (msg.type === "transcript_model") {
+          updateStreamingMsg("cruci", msg.text || "");
+        } else if (msg.type === "tool_start") {
+          setOrbState("working", `Running ${msg.tool}...`);
+          appendMsg("tool", `⚙️ Running ${msg.tool}(${JSON.stringify(msg.args || {})})`);
+        } else if (msg.type === "tool_result") {
+          let extra = "";
+          if (msg.screenshot_b64) {
+            const url = "data:image/jpeg;base64," + msg.screenshot_b64;
+            updateScreenPreview(url, msg.result?.original_resolution);
+            extra = `<img class="inline-shot" src="${url}" alt="Mac Screen" />`;
+          }
+          const summary = JSON.stringify(msg.result || {}).slice(0, 320);
+          const icon = msg.status === "ok" ? "✅" : "❌";
+          appendMsg("tool", `${icon} ${msg.tool} (${msg.status}): ${summary}`, extra);
+          scheduleRefreshOps();
+        } else if (msg.type === "pc_frame") {
+          if (msg.jpeg_b64) {
+            updateScreenPreview("data:image/jpeg;base64," + msg.jpeg_b64, msg.resolution);
+          }
+        } else if (msg.type === "error") {
+          appendMsg("tool", "❌ " + msg.message);
+          voiceError = msg.message;
+          if (/GEMINI_API_KEY|Unauthorized|Call already answered|Call ended/i.test(String(msg.message || ""))) {
+            liveFatalError = true;
+          }
+          setOrbState("", msg.message);
+        }
+      };
+
+      socket.onclose = (ev) => {
+        if (liveKeepaliveTimer) { clearInterval(liveKeepaliveTimer); liveKeepaliveTimer = null; }
         clearTimeout(voiceTimeout);
-        isLiveActive = true;
-        keepAwake();
-        $("toggle-live-btn").textContent = "Stop voice";
-        $("toggle-live-btn").classList.add("active");
-        $("mute-mic-btn").classList.remove("hidden");
-        setOrbState("listening", "Listening (Tamil / English)...");
-      } catch (err) {
-        if (socket !== liveWs) return;
-        appendMsg("tool", "Audio setup error: " + err.message);
-        stopLiveSession();
-      }
+        if (socket !== liveWs || attempt !== voiceAttempt) return;
+        const fatalCode = ev && (ev.code === 4401 || ev.code === 1008);
+        if (userStoppedVoice || liveFatalError || fatalCode || !micStream || liveReconnectCount >= 6) {
+          voiceError ||= "Call ended. Tap Start Live Voice to reconnect.";
+          stopLiveSession(true);
+          return;
+        }
+        liveReconnectCount += 1;
+        const delayMs = Math.min(5000, 700 * liveReconnectCount);
+        setOrbState("working", `Reconnecting voice (${liveReconnectCount}/6)...`);
+        if (liveReconnectCount === 1) {
+          appendMsg("tool", "🔄 Voice connection interrupted — reconnecting automatically...");
+        }
+        liveReconnectTimer = setTimeout(() => {
+          liveReconnectTimer = null;
+          openLiveSocket("");
+        }, delayMs);
+      };
     };
 
-    liveWs.onmessage = async (ev) => {
-      if (socket !== liveWs) return;
-      if (ev.data instanceof ArrayBuffer) {
-        setOrbState("speaking", "CRUCI speaking...");
-        enqueuePCM24k(ev.data);
-        return;
-      }
-      if (typeof Blob !== "undefined" && ev.data instanceof Blob) {
-        const buf = await ev.data.arrayBuffer();
-        if (socket !== liveWs) return;
-        setOrbState("speaking", "CRUCI speaking...");
-        enqueuePCM24k(buf);
-        return;
-      }
-      let msg;
-      try { msg = JSON.parse(ev.data); } catch { return; }
-
-      if (msg.type === "ready") {
-        startMic();
-        const persona = msg.voice === "Sulafat" ? "FRIDAY" : (msg.voice || "");
-        appendMsg("tool", `Live session ready (${msg.model} · ${msg.language}${persona ? ` · ${persona}` : ""})`);
-      } else if (msg.type === "interrupted") {
-        clearPlaybackQueue();
-        currentCRUCIMsgEl = null;
-        setOrbState("listening", "Listening (interrupted)...");
-      } else if (msg.type === "turn_complete") {
-        currentUserMsgEl = null;
-        currentCRUCIMsgEl = null;
-        if (activeSources.length === 0 && isLiveActive) {
-          setOrbState("listening", "Listening (Tamil / English)...");
-        }
-      } else if (msg.type === "transcript_user") {
-        updateStreamingMsg("user", msg.text || "");
-      } else if (msg.type === "transcript_model") {
-        updateStreamingMsg("cruci", msg.text || "");
-      } else if (msg.type === "tool_start") {
-        setOrbState("working", `Running ${msg.tool}...`);
-        appendMsg("tool", `⚙️ Running ${msg.tool}(${JSON.stringify(msg.args || {})})`);
-      } else if (msg.type === "tool_result") {
-        let extra = "";
-        if (msg.screenshot_b64) {
-          const url = "data:image/jpeg;base64," + msg.screenshot_b64;
-          updateScreenPreview(url, msg.result?.original_resolution);
-          extra = `<img class="inline-shot" src="${url}" alt="Mac Screen" />`;
-        }
-        const summary = JSON.stringify(msg.result || {}).slice(0, 320);
-        const icon = msg.status === "ok" ? "✅" : "❌";
-        appendMsg("tool", `${icon} ${msg.tool} (${msg.status}): ${summary}`, extra);
-        scheduleRefreshOps();
-      } else if (msg.type === "pc_frame") {
-        if (msg.jpeg_b64) {
-          updateScreenPreview("data:image/jpeg;base64," + msg.jpeg_b64, msg.resolution);
-        }
-      } else if (msg.type === "error") {
-        appendMsg("tool", "❌ " + msg.message);
-        voiceError = msg.message;
-        setOrbState("", msg.message);
-      }
-    };
-
-    liveWs.onclose = () => {
-      if (socket !== liveWs) return;
-      voiceError ||= "Call ended. Tap Start Live Voice to reconnect.";
-      stopLiveSession(true);
-    };
+    openLiveSocket(callId);
   }
 
   function stopLiveSession(fromClose = false) {
+    userStoppedVoice = true;
     ++voiceAttempt;
     starting = false;
     clearTimeout(voiceTimeout);
+    if (liveKeepaliveTimer) { clearInterval(liveKeepaliveTimer); liveKeepaliveTimer = null; }
+    if (liveReconnectTimer) { clearTimeout(liveReconnectTimer); liveReconnectTimer = null; }
     screenLock?.release().catch(() => {});
     screenLock = null;
     isLiveActive = false;

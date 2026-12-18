@@ -82,3 +82,6 @@ def test_ws_live_handshake(tmp_path, monkeypatch):
             ready = ws.receive_json()
             assert ready["type"] == "ready"
             assert ready["model"] == "gemini-4-live"
+            ws.send_json({"type": "keepalive"})
+            pong = ws.receive_json()
+            assert pong["type"] == "pong"

@@ -458,6 +458,10 @@ def labels(title):
     raw = _capture_screen_bytes("png")
     data = NSData.dataWithBytes_length_(raw, len(raw))
     req = Vision.VNRecognizeTextRequest.alloc().init()
+    if hasattr(req, "setRecognitionLevel_"):
+        req.setRecognitionLevel_(0)
+    if hasattr(req, "setUsesLanguageCorrection_"):
+        req.setUsesLanguageCorrection_(False)
     handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data,{})
     ok,err = handler.performRequests_error_([req],None)
     if not ok:
@@ -466,25 +470,36 @@ def labels(title):
     for item in req.results() or []:
         candidates = item.topCandidates_(1)
         if candidates:
+            txt = _clean_app_name(str(candidates[0].string()))
+            if not txt:
+                continue
             (x,y),(dx,dy) = item.boundingBox()
-            yield dict(text=str(candidates[0].string()),x=int(w*(x+dx/2)),y=int(h*(1-y-dy/2)))
+            yield dict(text=txt,x=int(w*(x+dx/2)),y=int(h*(1-y-dy/2)))
 
 
 @desktop
 def list_ui_elements(window_title=""):
     ocr_items = list(labels(window_title))
     if getattr(input_gui(), "__name__", "") == "pyautogui":
-        seen = {e["text"].casefold() for e in ocr_items}
+        seen = {_clean_app_name(e["text"]).casefold() for e in ocr_items}
         for ax_item in _ax_elements(window_title):
-            if ax_item["text"].casefold() not in seen:
-                ocr_items.append(ax_item)
-                seen.add(ax_item["text"].casefold())
+            key = _clean_app_name(ax_item["text"]).casefold()
+            if key and key not in seen:
+                ocr_items.append({**ax_item, "text": _clean_app_name(ax_item["text"])})
+                seen.add(key)
     return dict(ok=True, elements=ocr_items[:200])
 
 
 @desktop
 def read_screen_text(window_title="",full_screen=False):
     return dict(ok=True,text="\n".join(e["text"] for e in labels(window_title))[:16000])
+
+
+_AX_ROLES = {
+    "AXButton", "AXMenuItem", "AXLink", "AXCheckBox", "AXRadioButton",
+    "AXPopUpButton", "AXTextField", "AXTextArea", "AXSearchField",
+    "AXComboBox", "AXTab", "AXStaticText", "AXCell", "AXGroup",
+}
 
 
 def _ax_elements(window_title=""):
@@ -525,23 +540,34 @@ def _ax_elements(window_title=""):
 
         def walk(el, depth=0):
             nonlocal visited
-            if depth > 14 or visited >= 500 or len(items) >= 120:
+            if depth > 24 or visited >= 2000 or len(items) >= 180:
                 return
             visited += 1
             _, role = ax.AXUIElementCopyAttributeValue(el, ax.kAXRoleAttribute, None)
-            if str(role or "") in ("AXButton", "AXMenuItem", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton"):
+            role_str = str(role or "")
+            if role_str in _AX_ROLES:
                 found_labels = []
-                for attr in (ax.kAXTitleAttribute, ax.kAXDescriptionAttribute, ax.kAXHelpAttribute, "AXIdentifier"):
+                for attr in (
+                    ax.kAXTitleAttribute,
+                    ax.kAXDescriptionAttribute,
+                    "AXPlaceholderValue",
+                    ax.kAXValueAttribute,
+                    ax.kAXHelpAttribute,
+                    "AXIdentifier",
+                ):
                     ea, val = ax.AXUIElementCopyAttributeValue(el, attr, None)
-                    if ea == 0 and isinstance(val, str) and val.strip():
-                        found_labels.append(val.strip())
+                    if ea == 0 and isinstance(val, str):
+                        cleaned = _clean_app_name(val)
+                        if 1 <= len(cleaned) <= 180:
+                            found_labels.append(cleaned)
                 if found_labels:
                     ep, pval = ax.AXUIElementCopyAttributeValue(el, ax.kAXPositionAttribute, None)
                     es, sval = ax.AXUIElementCopyAttributeValue(el, ax.kAXSizeAttribute, None)
                     if ep == 0 and es == 0 and pval is not None and sval is not None:
                         okp, pt = ax.AXValueGetValue(pval, ax.kAXValueCGPointType, None)
                         oks, sz = ax.AXValueGetValue(sval, ax.kAXValueCGSizeType, None)
-                        if okp and oks and sz.width > 0 and sz.height > 0:
+                        too_big_container = role_str in ("AXGroup", "AXCell") and (sz.width > 720 or sz.height > 420)
+                        if okp and oks and sz.width > 0 and sz.height > 0 and not too_big_container:
                             items.append(dict(
                                 text=" | ".join(dict.fromkeys(found_labels)),
                                 x=int(pt.x + sz.width / 2),
@@ -558,12 +584,61 @@ def _ax_elements(window_title=""):
         return []
 
 
+def _norm_ui_words(text: str) -> str:
+    return re.sub(r"[\W_]+", " ", _clean_app_name(text)).strip().casefold()
+
+
+def _strip_doc_ext(text: str) -> str:
+    return re.sub(r"\s+(pdf|docx|pptx|xlsx|txt|md|csv|png|jpg|jpeg)$", "", text).strip()
+
+
+def _match_ui_candidates(needle_raw: str, candidates: list[dict], occurrence: int) -> list[dict]:
+    needle_clean = _clean_app_name(needle_raw)
+    needle = needle_clean.casefold()
+    if not needle:
+        return []
+    exact = [e for e in candidates if needle in _clean_app_name(e["text"]).casefold()]
+    if len(exact) >= occurrence:
+        return exact
+
+    n_norm = _norm_ui_words(needle_clean)
+    n_base = _strip_doc_ext(n_norm)
+    n_tokens = [t for t in n_base.split() if len(t) >= 2]
+    matched_ids = {id(e) for e in exact}
+    fuzzy = list(exact)
+
+    for e in candidates:
+        if id(e) in matched_ids:
+            continue
+        raw_c = _clean_app_name(e["text"])
+        has_ellipsis = raw_c.endswith(("...", "…"))
+        c_clean = raw_c.rstrip(".… ").strip()
+        c_norm = _norm_ui_words(c_clean)
+        if not c_norm:
+            continue
+        c_base = _strip_doc_ext(c_norm)
+        c_words = c_norm.split()
+        is_hit = (
+            (len(n_norm) >= 3 and n_norm in c_norm)
+            or (has_ellipsis and len(c_norm) >= 5 and (n_norm.startswith(c_norm) or n_base.startswith(c_norm)))
+            or (len(n_tokens) >= 2 and all(tok in c_words for tok in n_tokens))
+            or (max(len(n_norm), len(c_norm)) >= 4 and difflib.SequenceMatcher(None, n_norm, c_norm).ratio() >= 0.82)
+            or (n_base != n_norm and max(len(n_base), len(c_base)) >= 4 and difflib.SequenceMatcher(None, n_base, c_base).ratio() >= 0.82)
+        )
+        if is_hit:
+            fuzzy.append(e)
+            matched_ids.add(id(e))
+    return fuzzy
+
+
 @desktop
 def click_ui_element(text,window_title="",double_click=False,occurrence=1,verify_screen=True):
-    needle = text.strip().casefold()
-    matches = [e for e in labels(window_title) if needle and needle in e["text"].casefold()]
+    ocr_list = list(labels(window_title))
+    candidates = list(ocr_list)
+    matches = _match_ui_candidates(text, candidates, occurrence)
     if len(matches) < occurrence and getattr(input_gui(), "__name__", "") == "pyautogui":
-        matches = matches + [e for e in _ax_elements(window_title) if needle and needle in e["text"].casefold()]
+        candidates = candidates + list(_ax_elements(window_title))
+        matches = _match_ui_candidates(text, candidates, occurrence)
     if not 1 <= occurrence <= len(matches):
         raise ValueError("No matching visible label.")
     point = matches[occurrence-1]
@@ -690,9 +765,18 @@ def _ensure_app_focused(app_name: str, matched_path: Path | None = None, timeout
     import AppKit
     deadline = time.monotonic() + timeout_s
     target_path_str = str(matched_path) if matched_path else ""
+    reopened = False
     while time.monotonic() < deadline:
-        front_name, _, front_wins = _frontmost_app_info(AppKit)
+        front_name, front_pid, front_wins = _frontmost_app_info(AppKit)
         if _matches_target(app_name, front_name, front_wins):
+            if not reopened and front_pid is not None:
+                has_win = any(w.get("pid") == front_pid for w in _cg_onscreen_windows())
+                if not has_win:
+                    reopened = True
+                    open_cmd = ["/usr/bin/open", target_path_str] if target_path_str else ["/usr/bin/open", "-a", front_name or app_name]
+                    _ORIG_SUBPROCESS_RUN(open_cmd, check=False, timeout=5)
+                    _pump_runloop(0.35)
+                    continue
             return {"frontmost": front_name, "focused": True}
         ws = AppKit.NSWorkspace.sharedWorkspace()
         apps = [p for p in ws.runningApplications() if p.activationPolicy() == 0]

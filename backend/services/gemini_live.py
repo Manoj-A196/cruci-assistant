@@ -300,6 +300,8 @@ async def handle_live_websocket(
 
             last_thumb: bytes | None = None
             last_frame_sent_at: float = 0.0
+            pc_tick_lock = asyncio.Lock()
+            pc_tick_tasks: set[asyncio.Task[None]] = set()
 
             def _is_screen_changed(new_thumb: bytes | None) -> bool:
                 if not new_thumb or not last_thumb or len(new_thumb) != len(last_thumb):
@@ -307,8 +309,66 @@ async def handle_live_websocket(
                 diff = sum(abs(a - b) for a, b in zip(new_thumb, last_thumb)) / len(new_thumb)
                 return diff >= 1.8
 
-            async def client_to_gemini() -> None:
+            async def _handle_pc_screen_tick() -> None:
                 nonlocal last_thumb, last_frame_sent_at
+                if pc_tick_lock.locked():
+                    return
+                async with pc_tick_lock:
+                    try:
+                        from backend.services import pc_bridge
+
+                        shot: dict[str, Any] | None = None
+                        remote_dev = pc_bridge.get_active_remote_device()
+                        if remote_dev is not None:
+                            cached = remote_dev.latest_frame
+                            if cached and (time.monotonic() - float(cached.get("updated_ts") or 0)) < 2.2:
+                                b64 = cached["base64_jpeg"]
+                                shot = {
+                                    "base64_jpeg": b64,
+                                    "jpeg_bytes": base64.b64decode(b64),
+                                    "original_resolution": cached.get("resolution", ""),
+                                    "thumb": None,
+                                }
+                            else:
+                                rpc = await pc_bridge.call_remote_tool(
+                                    "capture_screenshot",
+                                    {"max_width": 1440, "quality": 78, "include_ocr": False},
+                                    device_id=remote_dev.device_id,
+                                    timeout_s=10.0,
+                                )
+                                if rpc.get("ok") and rpc.get("base64_jpeg"):
+                                    b64 = rpc["base64_jpeg"]
+                                    shot = {
+                                        "base64_jpeg": b64,
+                                        "jpeg_bytes": base64.b64decode(b64),
+                                        "original_resolution": rpc.get("original_resolution", ""),
+                                        "thumb": None,
+                                    }
+                        elif pc_bridge.local_desktop_available():
+                            shot = await asyncio.to_thread(capture_preview_frame, 1440, 78)
+
+                        if not shot:
+                            return
+                        now = time.monotonic()
+                        changed = True if shot.get("thumb") is None else _is_screen_changed(shot.get("thumb"))
+                        if changed or (now - last_frame_sent_at >= 15.0):
+                            if shot.get("thumb") is not None:
+                                last_thumb = shot.get("thumb")
+                            last_frame_sent_at = now
+                            await session.send_realtime_input(
+                                video=types.Blob(data=shot["jpeg_bytes"], mime_type="image/jpeg")
+                            )
+                            await safe_send_json(
+                                {
+                                    "type": "pc_frame",
+                                    "jpeg_b64": shot["base64_jpeg"],
+                                    "resolution": shot.get("original_resolution"),
+                                }
+                            )
+                    except Exception:
+                        pass
+
+            async def client_to_gemini() -> None:
                 try:
                     while True:
                         msg = await websocket.receive()
@@ -328,7 +388,9 @@ async def handle_live_websocket(
                         data = json.loads(raw_text)
                         kind = data.get("type")
 
-                        if kind == "text":
+                        if kind == "keepalive":
+                            await safe_send_json({"type": "pong"})
+                        elif kind == "text":
                             txt = str(data.get("text", "")).strip()
                             if txt:
                                 queue_flush_buffers(flush_user=True, flush_cruci=True)
@@ -358,58 +420,14 @@ async def handle_live_websocket(
                                     video=types.Blob(data=jpg, mime_type="image/jpeg")
                                 )
                         elif kind == "pc_screen_tick":
-                            from backend.services import pc_bridge
-
-                            shot: dict[str, Any] | None = None
-                            remote_dev = pc_bridge.get_active_remote_device()
-                            if remote_dev is not None:
-                                cached = remote_dev.latest_frame
-                                if cached and (time.monotonic() - float(cached.get("updated_ts") or 0)) < 2.2:
-                                    b64 = cached["base64_jpeg"]
-                                    shot = {
-                                        "base64_jpeg": b64,
-                                        "jpeg_bytes": base64.b64decode(b64),
-                                        "original_resolution": cached.get("resolution", ""),
-                                        "thumb": None,
-                                    }
-                                else:
-                                    rpc = await pc_bridge.call_remote_tool(
-                                        "capture_screenshot",
-                                        {"max_width": 1024, "quality": 65, "include_ocr": False},
-                                        device_id=remote_dev.device_id,
-                                        timeout_s=10.0,
-                                    )
-                                    if rpc.get("ok") and rpc.get("base64_jpeg"):
-                                        b64 = rpc["base64_jpeg"]
-                                        shot = {
-                                            "base64_jpeg": b64,
-                                            "jpeg_bytes": base64.b64decode(b64),
-                                            "original_resolution": rpc.get("original_resolution", ""),
-                                            "thumb": None,
-                                        }
-                            elif pc_bridge.local_desktop_available():
-                                shot = await asyncio.to_thread(capture_preview_frame, 1024, 65)
-
-                            if not shot:
-                                continue
-                            now = time.monotonic()
-                            changed = True if shot.get("thumb") is None else _is_screen_changed(shot.get("thumb"))
-                            if changed or (now - last_frame_sent_at >= 15.0):
-                                if shot.get("thumb") is not None:
-                                    last_thumb = shot.get("thumb")
-                                last_frame_sent_at = now
-                                await session.send_realtime_input(
-                                    video=types.Blob(data=shot["jpeg_bytes"], mime_type="image/jpeg")
-                                )
-                                await safe_send_json(
-                                    {
-                                        "type": "pc_frame",
-                                        "jpeg_b64": shot["base64_jpeg"],
-                                        "resolution": shot.get("original_resolution"),
-                                    }
-                                )
+                            t_tick = asyncio.create_task(_handle_pc_screen_tick())
+                            pc_tick_tasks.add(t_tick)
+                            t_tick.add_done_callback(pc_tick_tasks.discard)
                 except WebSocketDisconnect:
                     pass
+                finally:
+                    for t_tick in list(pc_tick_tasks):
+                        t_tick.cancel()
 
             async def gemini_to_client() -> None:
                 nonlocal last_frame_sent_at, got_out_transcript
@@ -418,8 +436,8 @@ async def handle_live_websocket(
                         if getattr(message, "go_away", None):
                             await safe_send_json(
                                 {
-                                    "type": "error",
-                                    "message": "Session approaching time limit — reconnect Live Voice to continue seamlessly.",
+                                    "type": "reconnecting",
+                                    "message": "Refreshing voice session seamlessly...",
                                 }
                             )
                             return
