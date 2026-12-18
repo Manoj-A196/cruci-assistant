@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: cruci
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CRUCI_ACCESS_PIN
+        sync: false
+      - key: CRUCI_SESSION_SECRET
+        generateValue: true
+      - key: NTFY_TOPIC
+        sync: false
+      - key: CALL_PROVIDER
+        value: internet
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_DATABASE_ID
+        value: "(default)"
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

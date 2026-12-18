@@ -1,0 +1,833 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CRUCI memory record v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "device_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "workspace_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "owner_id"
+      ],
+      "additionalProperties": false
+    },
+    "kind": {
+      "enum": [
+        "preference",
+        "resource",
+        "task",
+        "grant",
+        "receipt",
+        "schedule",
+        "observation",
+        "session"
+      ]
+    },
+    "source_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "visibility": {
+      "enum": [
+        "owner",
+        "runtime_only"
+      ]
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "revision",
+    "scope",
+    "kind",
+    "source_ref",
+    "created_at",
+    "updated_at",
+    "expires_at",
+    "visibility",
+    "data"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "preference": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 100
+            }
+          ]
+        },
+        "basis": {
+          "enum": [
+            "explicit",
+            "inferred"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "basis",
+        "confidence"
+      ],
+      "additionalProperties": false
+    },
+    "resource": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "enum": [
+            "gmail",
+            "calendar",
+            "windows",
+            "cloud",
+            "contacts"
+          ]
+        },
+        "resource_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "resource_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "verified_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "service",
+        "resource_type",
+        "resource_id",
+        "verified_at"
+      ],
+      "additionalProperties": false
+    },
+    "task": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "running",
+            "waiting",
+            "blocked",
+            "partial",
+            "uncertain",
+            "verified",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "depends_on": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "maxItems": 100
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "running",
+                  "verified",
+                  "skipped",
+                  "failed",
+                  "uncertain",
+                  "blocked",
+                  "cancelled"
+                ]
+              },
+              "operation_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "id",
+              "action",
+              "depends_on",
+              "status",
+              "operation_ids"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        },
+        "resource_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "next_action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "status",
+        "steps",
+        "resource_ids",
+        "blockers",
+        "next_action"
+      ],
+      "additionalProperties": false
+    },
+    "grant": {
+      "type": "object",
+      "properties": {
+        "issuer": {
+          "enum": [
+            "authenticated_owner",
+            "policy_service"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "one_use",
+            "standing"
+          ]
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "effect_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "assurance": {
+          "enum": [
+            "authenticated",
+            "unlocked",
+            "step_up"
+          ]
+        },
+        "state": {
+          "enum": [
+            "active",
+            "spent",
+            "revoked",
+            "expired"
+          ]
+        },
+        "proof_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "issuer",
+        "mode",
+        "action",
+        "targets",
+        "effect_digest",
+        "limits",
+        "exclusions",
+        "assurance",
+        "state",
+        "proof_ref"
+      ],
+      "additionalProperties": false
+    },
+    "receipt": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "authority_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "payload_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "enum": [
+            "preview",
+            "needs_input",
+            "needs_approval",
+            "queued",
+            "running",
+            "verified",
+            "partial",
+            "uncertain",
+            "blocked",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "provider_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "verified_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "rollback_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "task_id",
+        "operation_id",
+        "action",
+        "target_id",
+        "authority_ref",
+        "payload_digest",
+        "status",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "schedule": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "grant_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "trigger": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "next_fire_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "channel": {
+          "enum": [
+            "calendar",
+            "app",
+            "voice_call",
+            "local_notification",
+            "silent_check"
+          ]
+        },
+        "state": {
+          "enum": [
+            "scheduled",
+            "paused",
+            "cancelled",
+            "fired",
+            "missed",
+            "failed"
+          ]
+        },
+        "last_receipt_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "task_id",
+        "grant_id",
+        "provider",
+        "job_id",
+        "timezone",
+        "trigger",
+        "next_fire_at",
+        "channel",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "value": {
+          "type": "number"
+        },
+        "sample_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "comparison": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "last_alert_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "metric",
+        "unit",
+        "value",
+        "sample_seconds",
+        "observed_at"
+      ],
+      "additionalProperties": false
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "enum": [
+            "text",
+            "voice",
+            "phone",
+            "background"
+          ]
+        },
+        "active_task_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "recent_receipt_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "open_questions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        },
+        "selected_resource_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "channel",
+        "active_task_ids",
+        "recent_receipt_ids",
+        "timezone",
+        "open_questions",
+        "selected_resource_ids"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "preference"
+        },
+        "data": {
+          "$ref": "#/$defs/preference"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "resource"
+        },
+        "data": {
+          "$ref": "#/$defs/resource"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "task"
+        },
+        "data": {
+          "$ref": "#/$defs/task"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "grant"
+        },
+        "data": {
+          "$ref": "#/$defs/grant"
+        },
+        "visibility": {
+          "const": "runtime_only"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "receipt"
+        },
+        "data": {
+          "$ref": "#/$defs/receipt"
+        },
+        "visibility": {
+          "const": "runtime_only"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "schedule"
+        },
+        "data": {
+          "$ref": "#/$defs/schedule"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "observation"
+        },
+        "data": {
+          "$ref": "#/$defs/observation"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "session"
+        },
+        "data": {
+          "$ref": "#/$defs/session"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "preference"
+          },
+          "data": {
+            "properties": {
+              "basis": {
+                "const": "inferred"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "observation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scope": {
+            "required": [
+              "device_id"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

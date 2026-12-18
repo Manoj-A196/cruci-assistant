@@ -1,0 +1,38 @@
+google-genai>=1.0.0
+google-cloud-firestore>=2.19.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+websockets>=13.0
+python-multipart>=0.0.12
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+python-dotenv>=1.0.1
+mss>=9.0.1
+pillow>=10.4.0
+pyautogui>=0.9.54
+pyperclip>=1.9.0
+psutil>=6.0.0
+playwright>=1.48.0
+beautifulsoup4>=4.12.3
+duckduckgo-search>=6.3.0
+python-docx>=1.1.2
+python-pptx>=1.0.2
+reportlab>=4.2.5
+pypdf>=5.0.0
+twilio>=9.3.0
+httpx>=0.27.2
+apscheduler>=3.10.4,<4
+numpy>=1.26.4
+pytest>=8.3.0
+pywebpush>=2.0,<3
+h2>=4,<5
+PyJWT[crypto]>=2.8,<3
+jsonschema[format-nongpl]>=4.22,<5
+tzdata>=2025.1
+
+cryptography>=43
+pyobjc-framework-Cocoa>=10; sys_platform == "darwin"
+pyobjc-framework-Quartz>=10; sys_platform == "darwin"
+pyobjc-framework-Vision>=10; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices>=10; sys_platform == "darwin"
+keyring>=25; sys_platform == "darwin"

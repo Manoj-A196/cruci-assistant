@@ -1,0 +1,71 @@
+from unittest.mock import Mock
+from pathlib import Path
+import pytest
+from backend.services import pc_bridge
+from backend.tools import pc_tools as mac
+from backend.config import AssistantPreferences, AVAILABLE_VOICES
+import launch
+
+
+@pytest.fixture
+def control(monkeypatch):
+    g = Mock()
+    g.size.return_value = (1440,900)
+    monkeypatch.setattr(pc_bridge,"local_desktop_available",lambda:True)
+    monkeypatch.setattr(mac,"input_gui",lambda:g)
+    return g
+
+
+def test_opt_in(monkeypatch):
+    monkeypatch.delenv("CRUCI_DESKTOP",raising=False)
+    assert not pc_bridge.local_desktop_available()
+    assert not mac.mouse_action("click")["ok"]
+    assert not mac.clipboard_action()["ok"]
+    assert not mac.run_powershell("anything")["ok"]
+    assert mac.capture_preview_frame() is None
+
+
+def test_mac_shortcuts(control):
+    assert mac.keyboard_action("hotkey",keys=["cmd","c"])["ok"]
+    control.hotkey.assert_called_once_with("command","c")
+
+
+def test_coordinates(control):
+    assert mac.mouse_action("move",500,500,coordinate_space="normalized")["ok"]
+    control.moveTo.assert_called_once_with(720,450,duration=.15)
+    assert not mac.mouse_action("click",1440,900)["ok"]
+
+
+def test_label(control,monkeypatch):
+    monkeypatch.setattr(mac,"labels",lambda title:[dict(text="Choose",x=220,y=54)])
+    assert mac.read_screen_text()["text"]=="Choose"
+    assert not mac.click_ui_element("Other")["ok"]
+    assert mac.click_ui_element("Choose")["ok"]
+    assert control.click.call_args.args==(220,54)
+
+
+def test_open(control,monkeypatch):
+    run = Mock()
+    monkeypatch.setattr(mac.subprocess,"run",run)
+    assert mac.open_app_or_file("settings")["ok"]
+    assert run.call_args.args[0]==["/usr/bin/open","-a","System Settings"]
+    assert not mac.open_app_or_file("/etc/passwd")["ok"]
+    assert run.call_count==1
+
+
+def test_voice():
+    assert AssistantPreferences().assistant_name=="CRUCI"
+    assert AssistantPreferences().voice_name=="Sulafat"
+    assert [v["id"] for v in AVAILABLE_VOICES]==["Sulafat"]
+    assert 'value="Sulafat"' in Path("frontend/index.html").read_text("utf8")
+
+
+def test_onboarding(monkeypatch):
+    v = Mock()
+    v.get_password.return_value = None
+    monkeypatch.setattr(launch,"providers",lambda:("one","two"))
+    monkeypatch.setattr(launch.getpass,"getpass",Mock(side_effect=["654321","654321"]))
+    initial = launch.credentials(v)
+    v.get_password.return_value = v.set_password.call_args.args[2]
+    assert initial==launch.credentials(v)
+    assert initial["NVIDIA_API_KEY"]=="two"

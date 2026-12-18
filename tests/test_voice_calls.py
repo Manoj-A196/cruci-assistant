@@ -1,0 +1,43 @@
+import time
+from unittest.mock import Mock
+import pytest
+from fastapi import HTTPException
+from backend.services import call_push as push, phone_caller as calls
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import serialization
+import base64
+
+
+def test_push(monkeypatch):
+    monkeypatch.setattr(push,"PORTAL","https://cruci.example.org")
+    monkeypatch.setenv("CRUCI_SESSION_SECRET","x"*64)
+    assert len(push.public_key()) == 87
+    doc = Mock()
+    monkeypatch.setattr(push,"destination",lambda:doc)
+    endpoint = "https://web.push.apple.com/Q123456789"
+    key = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(serialization.Encoding.X962,serialization.PublicFormat.UncompressedPoint)
+    enc = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
+    sub = {"endpoint":endpoint, "keys":{"auth":enc(b"a"*16),"p256dh":enc(key)}}
+    assert push.subscribe(sub)["ok"]
+    doc.get.return_value.to_dict.return_value = sub
+    with pytest.raises(HTTPException):
+        push.subscribe({**sub,"endpoint":"https://unrelated.example/abc123456"})
+    import requests
+    from requests import Response
+    def send(self, request, **kwargs):
+        assert request.url == endpoint
+        assert request.headers["Authorization"].startswith("vapid ")
+        assert request.headers["Content-Encoding"] == "aes128gcm"
+        assert b"012345abcdef" not in request.body
+        response = Response()
+        response.status_code = 201
+        return response
+    monkeypatch.setattr(requests.Session,"send",send)
+    assert push.notify("012345abcdef")
+
+
+def test_call_lifetime(monkeypatch):
+    monkeypatch.setattr(calls,"_PENDING_INTERNET_CALLS",{"old":{"status":"ringing","created_ts":time.time()-130},
+        "answered":{"status":"answered","created_ts":time.time()}})
+    assert calls.get_pending_internet_call("old")["status"] == "expired"
+    assert calls.mark_internet_call_status("answered","declined")["status"] == "answered"

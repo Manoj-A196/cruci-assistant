@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CRUCI — Live Voice & Remote AI Assistant</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/cruci.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
+  <meta name="theme-color" content="#100e16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CRUCI" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/dusk.css?v=4" />
+</head>
+<body>
+  <!-- PIN Authentication Gate -->
+  <div id="auth-overlay" class="auth-overlay">
+    <div class="auth-card">
+      <img src="/static/cruci.svg" alt="CRUCI Logo" class="logo-hero" />
+      <h1>CRUCI</h1>
+      <p>Enter your PIN to open your private workspace.</p>
+      <form id="auth-form">
+        <input id="pin-input" aria-label="Access PIN" type="password" inputmode="numeric" placeholder="Access PIN" autocomplete="current-password" required />
+        <button type="submit" class="btn-primary">Unlock CRUCI</button>
+      </form>
+      <p id="auth-error" class="error-text"></p>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div class="app-shell">
+    <aside id="rail">
+      <div class="wordmark"><img src="/static/cruci.svg" alt=""><strong id="brand-name">CRUCI</strong></div>
+      <nav aria-label="Main">
+        <button class="tab-btn active" data-tab="voice" data-icon="home">Home</button>
+        <button id="history" data-icon="chat">Conversation</button>
+        <button class="tab-btn" data-tab="remote" data-icon="monitor">Remote Mac</button>
+        <button class="tab-btn" data-tab="college" data-icon="tasks">Tasks &amp; calls</button>
+      </nav>
+      <div class="rail-label">Workspace</div>
+      <nav aria-label="Workspace">
+        <button id="ah-open" data-icon="mail">Google workspace</button>
+        <button data-hub="files" data-icon="folder">Files</button>
+        <button data-hub="memory" data-icon="memory">Memory</button>
+        <button data-hub="review" data-icon="review">Approvals</button>
+        <button data-hub="health" data-icon="pulse">Mac health</button>
+      </nav>
+      <div class="rail-end">
+        <button id="alerts-open" data-icon="bell">Call alerts</button>
+        <button id="open-settings-btn" data-icon="settings">Settings</button>
+        <div class="identity"><b>C</b><div>Friend<small>Personal workspace</small></div></div>
+      </div>
+    </aside>
+    <button id="shade" aria-label="Close navigation"></button>
+    <header class="topbar">
+      <button id="menu-open" aria-label="Open navigation" data-icon="menu"></button>
+      <div id="heading">Home</div>
+      <div class="topbar-actions">
+        <button id="pc-online-pill" type="button" class="pc-pill offline" title="Open Remote Mac">Mac offline</button>
+        <select id="quick-lang" class="pill-select" title="Speaking Language">
+          <option value="bilingual">தமிழ் + EN</option>
+          <option value="tamil">தமிழ் Only</option>
+          <option value="english">English Only</option>
+        </select>
+        <button id="call-now-btn" class="btn-call" data-icon="phone" aria-label="Call me"><span>Call me</span></button>
+      </div>
+    </header>
+    <main class="workspace">
+      <section class="panel panel-voice active" id="tab-voice">
+        <div class="orb-stage">
+          <div class="voice-orb" id="voice-orb"><canvas id="aura" aria-hidden="true"></canvas></div>
+          <h1 id="welcome">Hello, <span>Friend</span></h1>
+          <div id="orb-status" role="status">What can I help you with today?</div>
+          <div class="voice-controls">
+            <button id="pc-vision-btn" class="icon-round" aria-label="Watch Mac" title="Watch Mac" data-icon="monitor"></button>
+            <button id="toggle-live-btn" class="btn-live">Start live voice</button>
+            <button id="mute-mic-btn" class="btn-secondary hidden">Mute</button>
+            <button id="cam-vision-btn" class="icon-round" aria-label="Camera" title="Camera" data-icon="video"></button>
+          </div>
+          <video id="cam-preview" class="cam-preview hidden" autoplay playsinline muted></video>
+        </div>
+        <div id="thread-bar"><button id="back-home" data-icon="home">Home</button><span id="conn-dot"></span><span id="conn-label">Ready</span></div>
+        <div id="mobile-pc-card" class="mobile-pc-card hidden">
+          <div class="mobile-pc-head">
+            <span id="mobile-pc-label">Live Mac Screen</span>
+            <button id="mobile-open-remote-btn" type="button" class="btn-tiny">Open Remote Control</button>
+          </div>
+          <img id="mobile-pc-screen-img" alt="Live Mac Screen Preview" />
+        </div>
+
+        <div class="chat-feed" id="chat-feed"></div>
+
+        <div class="quick-chips">
+          <button data-hub="google" data-icon="mail">Inbox &amp; calendar</button>
+          <button class="chip" data-icon="pulse" data-prompt="Check my Mac CPU, RAM, and battery status.">Mac health</button>
+          <button class="chip" data-icon="slides" data-prompt="Create a clean 6-slide college PowerPoint presentation in my workspace.">Make slides</button>
+          <button class="chip" data-icon="calendar" data-prompt="List my college assignment deadlines and pending tasks.">Deadlines</button>
+        </div>
+        <form id="text-form" class="text-composer">
+          <button type="button" id="actions-open" aria-label="More actions" title="More actions" data-icon="plus"></button>
+          <input id="text-input" aria-label="Message CRUCI" type="text" placeholder="Ask CRUCI anything…" autocomplete="off" />
+          <button type="submit" class="btn-primary" data-icon="send" aria-label="Send message"></button>
+        </form>
+      </section>
+
+      <!-- MIDDLE: Remote Mac Screen & Quick Controls -->
+      <section class="panel panel-remote" id="tab-remote">
+        <div class="panel-header">
+          <div class="row-gap" style="align-items:center;">
+            <h2>Remote Mac</h2>
+            <select id="pc-device-select" class="pill-select device-select" title="Choose connected Mac or Laptop">
+              <option value="">No Mac Online (Cloud Mode)</option>
+            </select>
+          </div>
+          <div class="row-gap">
+            <button id="auto-stream-btn" class="btn-small" title="Automatically display live Mac screen when online">Start preview</button>
+            <button id="refresh-screen-btn" class="btn-small">Snap</button>
+            <button id="expand-screen-btn" class="btn-small" title="Expand screen view">⛶</button>
+            <button id="refresh-sys-btn" class="btn-small" aria-label="Refresh stats" data-icon="refresh"></button>
+          </div>
+        </div>
+
+        <div class="stats-grid" id="sys-stats">
+          <div class="stat-box"><span>CPU</span><strong id="stat-cpu">--%</strong></div>
+          <div class="stat-box"><span>RAM</span><strong id="stat-ram">--%</strong></div>
+          <div class="stat-box"><span>Disk C</span><strong id="stat-disk">-- GB</strong></div>
+          <div class="stat-box"><span>Battery</span><strong id="stat-bat">--</strong></div>
+        </div>
+
+        <div class="screen-box">
+          <div class="screen-toolbar">
+            <label class="toggle-inline">
+              <input type="checkbox" id="tap-click-toggle" />
+              Tap screenshot to click Mac mouse
+            </label>
+            <button id="leave-screen" class="hidden" type="button">Exit fullscreen</button><span id="screen-res-label" class="muted"></span>
+          </div>
+          <div class="screen-frame-wrap" id="screen-frame-wrap">
+            <img id="pc-screen-img" alt="Mac Screen Preview" class="hidden" />
+            <div id="pc-screen-placeholder" class="empty-state">
+              Waiting for Mac/Laptop to connect... When you turn on your Mac, its live screen appears here automatically.
+            </div>
+          </div>
+        </div>
+
+        <div class="remote-actions-card">
+          <h3>Quick Remote Actions</h3>
+          <div class="input-row">
+            <input id="remote-type-input" type="text" placeholder="Type text or open app/URL on Mac..." />
+            <button id="remote-type-btn" class="btn-small">Type</button>
+            <button id="remote-open-btn" class="btn-small">Open</button>
+          </div>
+          <div class="btn-strip">
+            <button class="btn-tiny hotkey-btn" data-keys="enter">Enter</button>
+            <button class="btn-tiny hotkey-btn" data-keys="command,c">Cmd+C</button>
+            <button class="btn-tiny hotkey-btn" data-keys="command,v">Cmd+V</button>
+            <button class="btn-tiny hotkey-btn" data-keys="command,tab">Cmd+Tab</button>
+            <button class="btn-tiny hotkey-btn" data-keys="command,option,h">Hide Others</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT: College Tracker, Background Jobs & Owner Phone Calls -->
+      <section class="panel panel-college" id="tab-college">
+        <div class="panel-header">
+          <h2>Tasks &amp; calls</h2>
+          <button id="refresh-ops-btn" class="btn-small">Refresh</button>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-head">
+            <h3>Background tasks</h3>
+            <button id="new-bg-task-btn" class="btn-tiny">+ Dispatch Task</button>
+          </div>
+          <div id="tasks-list" class="item-list"></div>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-head">
+            <h3>College Tracker & Deadlines</h3>
+            <button id="new-college-btn" class="btn-tiny">+ Add Item</button>
+          </div>
+          <div id="college-list" class="item-list"></div>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-head">
+            <h3>Calls &amp; reminders</h3>
+            <button id="new-reminder-btn" class="btn-tiny">+ Schedule Call</button>
+          </div>
+          <div id="calls-list" class="item-list"></div>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-head">
+            <h3>College Workspace Files</h3>
+            <button id="refresh-files-btn" class="btn-tiny">Reload</button>
+          </div>
+          <div id="files-list" class="item-list"></div>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-head">
+            <h3>Recent Work & Activity Logs</h3>
+          </div>
+          <div id="activity-list" class="item-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="notice" role="status"></div>
+  <dialog id="shortcuts"><div class="modal-header"><h2>Quick actions</h2><button data-icon="x" aria-label="Close" onclick="this.closest('dialog').close()"></button></div>
+    <button data-hub="files" data-icon="folder">Workspace files</button>
+    <button data-hub="review" data-icon="review">Review changes</button>
+    <button class="chip" data-icon="monitor" data-prompt="Take a screenshot of my Mac and describe what is on the screen.">Describe screen</button>
+    <button class="chip" data-icon="phone" data-prompt="Call me in one minute as a reminder.">Remind me in a minute</button>
+  </dialog>
+  <dialog id="alerts"><div class="modal-header"><h2>Call alerts</h2><button data-icon="x" aria-label="Close" onclick="this.closest('dialog').close()"></button></div>
+    <button id="call-alerts" type="button" data-icon="bell">Enable call alerts</button><small id="alert-status" role="status"></small>
+  </dialog>
+  <!-- Settings Modal -->
+  <div id="assistant-hub" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ah-title">
+    <div class="modal-card">
+      <div class="modal-header"><h2 id="ah-title">CRUCI Assistant</h2><button id="ah-close">Close</button></div>
+      <p id="ah-summary"></p><p id="ah-google-status"></p>
+      <nav><button data-page="google">Google</button><button data-page="review" id="ah-review">Review</button><button data-page="files">Files</button><button data-page="memory">Memory</button><button data-page="health">Health</button></nav>
+      <label>CRUCI PIN <input type="password" id="ah-pin" autocomplete="off" placeholder="Required for private actions"></label>
+      <div role="status" id="ah-message"></div><div id="ah-view"></div>
+    </div>
+  </div>
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Customize CRUCI</h2>
+        <button id="close-settings-btn" data-icon="x" aria-label="Close settings" class="btn-icon"></button>
+      </div>
+      <form id="settings-form" class="settings-grid">
+        <label>
+          Assistant Name
+          <input name="assistant_name" type="text" placeholder="CRUCI" />
+        </label>
+        <label>
+          Your Name (Owner)
+          <input name="owner_name" type="text" placeholder="Boss" />
+        </label>
+        <label>
+          Speaking Language
+          <select name="language_mode">
+            <option value="bilingual">Bilingual (Tamil + English / Tanglish)</option>
+            <option value="tamil">Tamil Only (தமிழ்)</option>
+            <option value="english">English Only</option>
+          </select>
+        </label>
+        <label>
+          Voice Persona
+          <select name="voice_name" aria-label="Voice persona"><option value="Sulafat">FRIDAY · Sulafat (Irish English)</option></select>
+        </label>
+        <label>
+          Personality Style
+          <select name="personality_preset">
+            <option value="companion">CRUCI Companion (Warm & Fast)</option>
+            <option value="mentor">College Mentor (Clear & Detailed)</option>
+            <option value="executive">Executive Operator (Ultra Brief)</option>
+          </select>
+        </label>
+        <label>
+          Gemini Live Model
+          <input name="live_model" type="text" placeholder="gemini-4-live" />
+        </label>
+        <label class="full-span">
+          Custom Instructions
+          <textarea name="custom_instructions" rows="2" placeholder="e.g. Call me Anna, prioritize Python and IEEE format for lab reports..."></textarea>
+        </label>
+
+        <label class="checkbox-row full-span">
+          <input name="proactive_call_on_task_done" type="checkbox" />
+          Call my mobile phone automatically when background tasks finish
+        </label>
+        <label class="checkbox-row full-span">
+          <input name="autonomous_mode" type="checkbox" />
+          Autonomous Mode (skip destructive command confirmation guard)
+        </label>
+
+        <hr class="full-span" />
+        <h3 class="full-span">API & Real Phone Calling Setup</h3>
+
+        <label class="full-span">
+          Gemini API Key (Google AI Studio)
+          <input name="gemini_api_key_override" type="password" placeholder="Leave blank if set in .env" />
+        </label>
+        <label class="full-span">
+          NVIDIA API key (fallback for chat and tasks)
+          <input name="nvidia_api_key_override" type="password" autocomplete="new-password" placeholder="Leave blank to keep current key" />
+        </label>
+        <label class="full-span">
+          AI provider order
+          <select name="ai_provider_order">
+            <option value="gemini_then_nvidia">Gemini first, then NVIDIA</option>
+            <option value="nvidia_then_gemini">NVIDIA first, then Gemini</option>
+            <option value="gemini_only">Gemini only</option>
+            <option value="nvidia_only">NVIDIA only</option>
+          </select>
+        </label>
+        <label class="full-span">
+          Always-On Cloud Backend URL (Cloud Run / Render)
+          <input name="cloud_backend_url" type="url" placeholder="https://cruci-xxxx.run.app or https://cruci.onrender.com" />
+        </label>
+        <label class="full-span">
+          Public HTTPS Tunnel URL (Optional Local Fallback)
+          <input name="public_base_url_override" type="url" placeholder="https://xxxx.trycloudflare.com" />
+        </label>
+        <div class="full-span setup-hint-box">
+          <strong>Local Mac control</strong> Enable during startup and approve macOS permissions on this Mac.
+        </div>
+        <label>
+          Phone Call Provider
+          <select name="call_provider_override">
+            <option value="">Use .env default</option>
+            <option value="internet">Free 2-Way Internet Call (ntfy + App Ring)</option>
+            <option value="twilio">Twilio (SIM Phone 2-Way Audio)</option>
+            <option value="sinch">Sinch (SIM Phone TTS Callout)</option>
+          </select>
+        </label>
+        <label>
+          Free Push Topic (ntfy.sh app)
+          <div class="input-row">
+            <input id="ntfy-topic-input" name="ntfy_topic_override" type="text" placeholder="e.g. cruci-owner-9421" />
+            <button type="button" id="gen-ntfy-btn" class="btn-small">Generate</button>
+          </div>
+        </label>
+        <label>
+          ntfy Server URL
+          <input name="ntfy_server_override" type="url" placeholder="https://ntfy.sh" />
+        </label>
+        <label>
+          Owner Mobile Number (E.164, Twilio/Sinch)
+          <input name="owner_phone_override" type="tel" placeholder="+919876543210" />
+        </label>
+        <label>
+          Twilio Account SID
+          <input name="twilio_account_sid_override" type="text" placeholder="AC..." />
+        </label>
+        <label>
+          Twilio Auth Token
+          <input name="twilio_auth_token_override" type="password" placeholder="Token" />
+        </label>
+        <label>
+          Twilio From Number
+          <input name="twilio_phone_number_override" type="tel" placeholder="+1..." />
+        </label>
+        <label>
+          Sinch App Key (Optional)
+          <input name="sinch_app_key_override" type="text" />
+        </label>
+        <label>
+          Sinch App Secret (Optional)
+          <input name="sinch_app_secret_override" type="password" />
+        </label>
+        <label>
+          Sinch From Number (Optional)
+          <input name="sinch_phone_number_override" type="tel" />
+        </label>
+
+        <div class="modal-footer full-span">
+          <button type="submit" class="btn-primary">Save & Apply Settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Incoming 2-Way Internet Call Screen -->
+  <div id="incoming-call-modal" class="auth-overlay hidden">
+    <div class="call-screen-card">
+      <div class="call-avatar-ring">
+        <img src="/static/cruci.svg" alt="CRUCI Logo" class="call-logo" />
+      </div>
+      <div class="call-badge">Incoming voice call</div>
+      <h2 id="incoming-caller-name">CRUCI</h2>
+      <p id="incoming-call-reason" class="call-reason-text">Incoming internet call</p>
+      <div class="call-actions">
+        <button id="decline-call-btn" type="button" class="btn-decline">✕ Decline</button>
+        <button id="answer-call-btn" type="button" class="btn-answer">Answer</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/assistant.js?v=2"></script>
+  <script src="/static/dusk.js?v=2"></script>
+  <script src="/static/app.js?v=18"></script>
+</body>
+</html>

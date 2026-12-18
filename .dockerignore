@@ -1,0 +1,17 @@
+.venv/
+.env
+data/
+bin/
+college_workspace/
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+*service-account*.json
+*firebase*adminsdk*.json
+.firebase/
+
+*.keys
+CRUCI-unlock.txt
+*.p8
+client_secret*.json

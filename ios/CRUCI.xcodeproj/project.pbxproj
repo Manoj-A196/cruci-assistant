@@ -1,0 +1,40 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+ 00000000000000000000000A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CRUCIApp.swift; sourceTree = "<group>"; };
+ 000000000000000000000014 = { isa = PBXBuildFile; fileRef = 00000000000000000000000A; };
+ 00000000000000000000000B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calls.swift; sourceTree = "<group>"; };
+ 000000000000000000000015 = { isa = PBXBuildFile; fileRef = 00000000000000000000000B; };
+ 00000000000000000000000C = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cloud.swift; sourceTree = "<group>"; };
+ 000000000000000000000016 = { isa = PBXBuildFile; fileRef = 00000000000000000000000C; };
+ 00000000000000000000000D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
+ 000000000000000000000017 = { isa = PBXBuildFile; fileRef = 00000000000000000000000D; };
+ 00000000000000000000000E = { isa = PBXFileReference; lastKnownFileType = image.png; path = Logo.png; sourceTree = "<group>"; };
+ 000000000000000000000018 = { isa = PBXBuildFile; fileRef = 00000000000000000000000E; };
+ 00000000000000000000000F = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+ 000000000000000000000010 = { isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CRUCI.entitlements; sourceTree = "<group>"; };
+ 000000000000000000000001 = { isa = PBXProject; attributes = { LastUpgradeCheck = 1600; }; buildConfigurationList = 00000000000000000000001E; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 000000000000000000000003; productRefGroup = 000000000000000000000005; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000002); };
+ 000000000000000000000002 = { isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000001F; buildPhases = (000000000000000000000006, 000000000000000000000007, 000000000000000000000008); buildRules = (); dependencies = (); name = CRUCI; productName = CRUCI; productReference = 000000000000000000000009; productType = "com.apple.product-type.application"; };
+ 000000000000000000000003 = { isa = PBXGroup; children = (000000000000000000000004, 000000000000000000000005); sourceTree = "<group>"; };
+ 000000000000000000000004 = { isa = PBXGroup; children = (00000000000000000000000A, 00000000000000000000000B, 00000000000000000000000C, 00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F, 000000000000000000000010); path = CRUCI; sourceTree = "<group>"; };
+ 000000000000000000000005 = { isa = PBXGroup; children = (000000000000000000000009); name = Products; sourceTree = "<group>"; };
+ 000000000000000000000006 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000014, 000000000000000000000015, 000000000000000000000016, 000000000000000000000017); runOnlyForDeploymentPostprocessing = 0; };
+ 000000000000000000000007 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+ 000000000000000000000008 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
+ 000000000000000000000009 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CRUCI.app; sourceTree = BUILT_PRODUCTS_DIR; };
+ 00000000000000000000001E = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000028, 000000000000000000000029, 00000000000000000000002A, 00000000000000000000002B); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+ 000000000000000000000028 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG "; }; };
+ 000000000000000000000029 = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = ""; }; };
+ 00000000000000000000002A = { isa = XCBuildConfiguration; name = VoIPDebug; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG VOIP"; }; };
+ 00000000000000000000002B = { isa = XCBuildConfiguration; name = VoIPRelease; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "VOIP"; }; };
+ 00000000000000000000001F = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000032, 000000000000000000000033, 000000000000000000000034, 000000000000000000000035); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+ 000000000000000000000032 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = CRUCI; PRODUCT_BUNDLE_IDENTIFIER = com.ownertech01.cruci.personal; INFOPLIST_FILE = CRUCI/Info.plist; GENERATE_INFOPLIST_FILE = NO; CODE_SIGN_STYLE = Automatic; TARGETED_DEVICE_FAMILY = 1; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO;  }; };
+ 000000000000000000000033 = { isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_NAME = CRUCI; PRODUCT_BUNDLE_IDENTIFIER = com.ownertech01.cruci.personal; INFOPLIST_FILE = CRUCI/Info.plist; GENERATE_INFOPLIST_FILE = NO; CODE_SIGN_STYLE = Automatic; TARGETED_DEVICE_FAMILY = 1; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO;  }; };
+ 000000000000000000000034 = { isa = XCBuildConfiguration; name = VoIPDebug; buildSettings = { PRODUCT_NAME = CRUCI; PRODUCT_BUNDLE_IDENTIFIER = com.ownertech01.cruci; INFOPLIST_FILE = CRUCI/Info.plist; GENERATE_INFOPLIST_FILE = NO; CODE_SIGN_STYLE = Automatic; TARGETED_DEVICE_FAMILY = 1; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; CODE_SIGN_ENTITLEMENTS = CRUCI/CRUCI.entitlements; CRUCI_APS_ENV = development; }; };
+ 000000000000000000000035 = { isa = XCBuildConfiguration; name = VoIPRelease; buildSettings = { PRODUCT_NAME = CRUCI; PRODUCT_BUNDLE_IDENTIFIER = com.ownertech01.cruci; INFOPLIST_FILE = CRUCI/Info.plist; GENERATE_INFOPLIST_FILE = NO; CODE_SIGN_STYLE = Automatic; TARGETED_DEVICE_FAMILY = 1; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; CODE_SIGN_ENTITLEMENTS = CRUCI/CRUCI.entitlements; CRUCI_APS_ENV = production; }; };
+ };
+ rootObject = 000000000000000000000001;
+}

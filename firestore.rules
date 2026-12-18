@@ -1,0 +1,163 @@
+rules_version = '2';
+
+// ===============================================================
+// CRUCI Cloud Firestore Security Rules (`cruci-local`)
+// ===============================================================
+//
+// Access Architecture (Server-Only / Default-Deny):
+//   - CRUCI is a Python FastAPI application that authenticates the owner via
+//     PIN-signed HTTP-only cookies (`cruci_session`) and connects to Cloud
+//     Firestore server-side using the official Python Firestore SDK
+//     (`google-cloud-firestore` with a Service Account / ADC).
+//   - Server-side Google Cloud / Admin SDKs bypass Firestore Security Rules and
+//     are governed strictly by Google Cloud IAM permissions.
+//   - Browser and mobile clients (desktop browser & iPhone Safari) do NOT use
+//     Firebase Client Auth and do NOT access Firestore directly; all reads and
+//     writes flow exclusively through the authenticated FastAPI server API.
+//   - Consequently, ALL direct client-SDK reads (`get`, `list`) and writes
+//     (`create`, `update`, `delete`) are unconditionally denied (`if false;`)
+//     across every collection and subcollection, preventing unauthenticated or
+//     unauthorized internet access via Firebase Web API keys.
+//
+// ===============================================================
+// Assumed Data Model (Derived from backend/database.py & backend/config.py)
+// ===============================================================
+//
+// Collection: chat_messages
+// Document ID: Message ID (sequential or UUID)
+// Fields:
+//   - role: string (required, 'user' | 'cruci') - Message sender role
+//   - channel: string (required, 'text' | 'voice' | 'agent') - Conversation channel
+//   - content: string (required, max 12000 chars) - Message text/transcript
+//   - tool_events_json: string (optional, JSON array max 8000 chars) - Compact tool logs
+//   - device_label: string (optional, max 64 chars) - Originating device label
+//   - created_at: string|timestamp (required, immutable) - UTC creation timestamp
+//
+// Collection: activity_logs
+// Document ID: Log entry ID (sequential or UUID)
+// Fields:
+//   - channel: string (required) - Subsystem channel (e.g. 'pc', 'phone', 'scheduler', 'agent')
+//   - action: string (required) - Executed tool or system action name
+//   - details: string (optional, max 4000 chars) - Serialized action payload/details
+//   - status: string (required, 'ok' | 'error') - Execution status
+//   - created_at: string|timestamp (required, immutable) - UTC creation timestamp
+//
+// Collection: tasks
+// Document ID: Short hex UUID (10 chars)
+// Fields:
+//   - id: string (required, immutable) - Task identifier
+//   - title: string (required) - Background task title
+//   - prompt: string (required) - Autonomous agent instruction prompt
+//   - status: string (required, 'queued' | 'running' | 'completed' | 'failed') - Task state
+//   - result_summary: string (optional) - Progress or completion summary
+//   - call_on_complete: bool|int (required) - Whether to call owner when finished
+//   - created_at: string|timestamp (required, immutable) - UTC creation timestamp
+//   - updated_at: string|timestamp (required) - UTC last update timestamp
+//
+// Collection: reminders
+// Document ID: Short hex UUID (10 chars)
+// Fields (contains PII - phone_number):
+//   - id: string (required, immutable) - Reminder identifier
+//   - title: string (required) - Reminder title
+//   - message_to_speak: string (required) - Spoken brief for owner call
+//   - remind_at_iso: string|timestamp (required) - Scheduled reminder trigger time
+//   - phone_number: string (optional, PII) - Target owner phone number override
+//   - status: string (required, 'scheduled' | 'called' | 'call_failed') - Reminder state
+//   - created_at: string|timestamp (required, immutable) - UTC creation timestamp
+//
+// Collection: college_items
+// Document ID: Short hex UUID (10 chars)
+// Fields:
+//   - id: string (required, immutable) - Item identifier
+//   - course: string (optional) - Course name/code
+//   - title: string (required) - Assignment, lab, or exam title
+//   - due_date: string (optional) - Due date
+//   - status: string (required, e.g. 'pending') - Completion status
+//   - notes: string (optional) - Personal study/assignment notes
+//   - file_path: string (optional) - Local workspace file path
+//   - created_at: string|timestamp (required, immutable) - UTC creation timestamp
+//
+// Collection: call_logs
+// Document ID: Short hex UUID (10 chars)
+// Fields (contains PII - to_number):
+//   - id: string (required, immutable) - Call log identifier
+//   - provider: string (required, 'internet' | 'twilio' | 'sinch') - Calling provider
+//   - to_number: string (required, PII) - Destination phone number or ntfy/web target
+//   - reason: string (required) - Reason for outbound owner call
+//   - call_sid: string (optional) - Provider call SID or internet context ID
+//   - status: string (required, 'initiated' | 'ringing' | 'declined') - Call status
+//   - created_at: string|timestamp (required, immutable) - UTC creation timestamp
+//
+// Collection: runtime_config
+// Document ID: Configuration document ID (e.g. 'preferences')
+// Fields (contains PII & sensitive API/telephony credential overrides):
+//   - assistant_name: string (optional) - Assistant display name
+//   - owner_name: string (optional) - Owner display name
+//   - language_mode: string (optional, 'tamil' | 'english' | 'bilingual') - Language mode
+//   - voice_name: string (optional) - Gemini Live voice preset
+//   - personality_preset: string (optional, 'companion' | 'mentor' | 'executive') - Persona
+//   - custom_instructions: string (optional) - Owner custom instructions
+//   - autonomous_mode: bool (optional) - Autonomous execution mode flag
+//   - proactive_call_on_task_done: bool (optional) - Proactive completion call flag
+//   - thinking_level: string (optional, 'none' | 'low' | 'medium' | 'high') - Reasoning level
+//   - screen_vision_fps: number (optional) - Screen vision FPS
+//   - live_model: string (optional) - Gemini Live model name
+//   - gemini_api_key_override: string (optional, SECRET) - Gemini API key override
+//   - public_base_url_override: string (optional) - Public tunnel URL override
+//   - call_provider_override: string (optional, '' | 'internet' | 'twilio' | 'sinch') - Provider override
+//   - owner_phone_override: string (optional, PII) - Owner phone number override
+//   - ntfy_topic_override: string (optional, SECRET) - ntfy topic override
+//   - ntfy_server_override: string (optional) - ntfy server URL override
+//   - twilio_account_sid_override: string (optional, SECRET) - Twilio SID override
+//   - twilio_auth_token_override: string (optional, SECRET) - Twilio token override
+//   - twilio_phone_number_override: string (optional, PII) - Twilio number override
+//   - sinch_app_key_override: string (optional, SECRET) - Sinch key override
+//   - sinch_app_secret_override: string (optional, SECRET) - Sinch secret override
+//   - sinch_phone_number_override: string (optional, PII) - Sinch number override
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Private cross-device conversation transcripts and tool call events.
+    match /chat_messages/{messageId} {
+      allow read, write: if false;
+    }
+
+    // Private PC automation, scheduler, and tool execution audit logs.
+    match /activity_logs/{logId} {
+      allow read, write: if false;
+    }
+
+    // Private autonomous background agent tasks and execution summaries.
+    match /tasks/{taskId} {
+      allow read, write: if false;
+    }
+
+    // Private scheduled reminder calls (contains personal schedules & phone numbers).
+    match /reminders/{reminderId} {
+      allow read, write: if false;
+    }
+
+    // Private college assignments, deadlines, notes, and local workspace paths.
+    match /college_items/{itemId} {
+      allow read, write: if false;
+    }
+
+    // Private outbound call records (contains owner phone numbers & call SIDs).
+    match /call_logs/{callId} {
+      allow read, write: if false;
+    }
+
+    // Private assistant preferences and sensitive API/telephony credential overrides.
+    match /runtime_config/{configId} {
+      allow read, write: if false;
+    }
+
+    // Default-deny catch-all for all subcollections and any unspecified collections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
