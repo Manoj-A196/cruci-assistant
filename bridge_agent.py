@@ -210,10 +210,16 @@ async def _run_session(ws_url: str, device_name: str) -> None:
         async def handle_rpc(msg: dict[str, Any]) -> None:
             rpc_id = str(msg.get("id", "")).strip()
             tool_name = str(msg.get("tool", "")).strip()
-            result = await dispatch_bridge_rpc(tool_name, msg.get("args") or {})
+            args = msg.get("args") or {}
+            result = await dispatch_bridge_rpc(tool_name, args)
             ok = result.get("ok") if isinstance(result, dict) else True
+            meta = ""
+            if tool_name == "keyboard_action" and isinstance(args, dict):
+                meta = f"({args.get('action')}, keys={args.get('keys')}, text_len={len(str(args.get('text') or ''))})"
+            elif tool_name in ("open_app_or_file", "manage_window", "click_ui_element") and isinstance(args, dict):
+                meta = f"({args.get('action') or args.get('target') or args.get('text') or ''})"
             err = "" if ok else f" ({result.get('error', '')})" if isinstance(result, dict) else ""
-            print(f"[RPC] {tool_name} -> ok={ok}{err}")
+            print(f"[RPC] {tool_name}{meta} -> ok={ok}{err}")
             await send_json({"type": "rpc_result", "id": rpc_id, "result": result})
 
         hb_task = asyncio.create_task(heartbeat_loop())

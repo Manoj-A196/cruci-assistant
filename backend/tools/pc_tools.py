@@ -217,9 +217,79 @@ def read_screen_text(window_title="",full_screen=False):
     return dict(ok=True,text="\n".join(e["text"] for e in labels(window_title))[:16000])
 
 
+def _ax_elements(window_title=""):
+    try:
+        import AppKit, ApplicationServices as ax
+        if not ax.AXIsProcessTrusted():
+            return []
+        _pump_runloop(0.03)
+        ws = AppKit.NSWorkspace.sharedWorkspace()
+        target_app = None
+        clean = _clean_app_name(window_title)
+        wanted = _APP_ALIASES.get(clean.casefold(), clean).casefold() if clean else ""
+        if wanted:
+            for p in ws.runningApplications():
+                if p.activationPolicy() == 0:
+                    nm = _clean_app_name(str(p.localizedName())).casefold()
+                    if nm == wanted or clean.casefold() in nm or wanted in nm:
+                        target_app = p
+                        break
+        if target_app is None:
+            target_app = ws.frontmostApplication()
+        if target_app is None:
+            return []
+        app_el = ax.AXUIElementCreateApplication(target_app.processIdentifier())
+        err_fw, fw = ax.AXUIElementCopyAttributeValue(app_el, ax.kAXFocusedWindowAttribute, None)
+        win = fw if (err_fw == 0 and fw is not None) else None
+        if win is None:
+            err_w, wins = ax.AXUIElementCopyAttributeValue(app_el, ax.kAXWindowsAttribute, None)
+            if err_w != 0 or not wins:
+                return []
+            win = wins[0]
+        items = []
+        visited = 0
+
+        def walk(el, depth=0):
+            nonlocal visited
+            if depth > 14 or visited >= 500 or len(items) >= 120:
+                return
+            visited += 1
+            _, role = ax.AXUIElementCopyAttributeValue(el, ax.kAXRoleAttribute, None)
+            if str(role or "") in ("AXButton", "AXMenuItem", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton"):
+                found_labels = []
+                for attr in (ax.kAXTitleAttribute, ax.kAXDescriptionAttribute, ax.kAXHelpAttribute, "AXIdentifier"):
+                    ea, val = ax.AXUIElementCopyAttributeValue(el, attr, None)
+                    if ea == 0 and isinstance(val, str) and val.strip():
+                        found_labels.append(val.strip())
+                if found_labels:
+                    ep, pval = ax.AXUIElementCopyAttributeValue(el, ax.kAXPositionAttribute, None)
+                    es, sval = ax.AXUIElementCopyAttributeValue(el, ax.kAXSizeAttribute, None)
+                    if ep == 0 and es == 0 and pval is not None and sval is not None:
+                        okp, pt = ax.AXValueGetValue(pval, ax.kAXValueCGPointType, None)
+                        oks, sz = ax.AXValueGetValue(sval, ax.kAXValueCGSizeType, None)
+                        if okp and oks and sz.width > 0 and sz.height > 0:
+                            items.append(dict(
+                                text=" | ".join(dict.fromkeys(found_labels)),
+                                x=int(pt.x + sz.width / 2),
+                                y=int(pt.y + sz.height / 2),
+                            ))
+            ec, children = ax.AXUIElementCopyAttributeValue(el, ax.kAXChildrenAttribute, None)
+            if ec == 0 and children:
+                for ch in children:
+                    walk(ch, depth + 1)
+
+        walk(win)
+        return items
+    except Exception:
+        return []
+
+
 @desktop
 def click_ui_element(text,window_title="",double_click=False,occurrence=1,verify_screen=True):
-    matches = [e for e in labels(window_title) if text.strip() and text.casefold() in e["text"].casefold()]
+    needle = text.strip().casefold()
+    matches = [e for e in labels(window_title) if needle and needle in e["text"].casefold()]
+    if len(matches) < occurrence and getattr(input_gui(), "__name__", "") == "pyautogui":
+        matches = matches + [e for e in _ax_elements(window_title) if needle and needle in e["text"].casefold()]
     if not 1 <= occurrence <= len(matches):
         raise ValueError("No matching visible label.")
     point = matches[occurrence-1]
@@ -248,6 +318,19 @@ def mouse_action(action,x=None,y=None,button="left",scroll_amount=0,coordinate_s
     return dict(ok=True,x=x,y=y)
 
 
+def _post_quartz_key(code, mask=0, hold_s=0.04):
+    import Quartz as q
+    src = q.CGEventSourceCreate(q.kCGEventSourceStateHIDSystemState)
+    down = q.CGEventCreateKeyboardEvent(src, code, True)
+    up = q.CGEventCreateKeyboardEvent(src, code, False)
+    q.CGEventSetFlags(down, mask)
+    q.CGEventSetFlags(up, mask)
+    q.CGEventPost(q.kCGHIDEventTap, down)
+    time.sleep(hold_s)
+    q.CGEventPost(q.kCGHIDEventTap, up)
+    time.sleep(0.04)
+
+
 def _mac_quartz_hotkey(names, fallback_fn):
     import Quartz as q
     from pyautogui import _pyautogui_osx as osx
@@ -267,18 +350,20 @@ def _mac_quartz_hotkey(names, fallback_fn):
             keys_only.append(n)
     if len(keys_only) != 1 or not mask:
         return fallback_fn(*names)
-    key_name = keys_only[0]
-    code = osx.keyboardMapping.get(key_name)
+    code = osx.keyboardMapping.get(keys_only[0])
     if code is None:
         return fallback_fn(*names)
-    down = q.CGEventCreateKeyboardEvent(None, code, True)
-    up = q.CGEventCreateKeyboardEvent(None, code, False)
-    q.CGEventSetFlags(down, mask)
-    q.CGEventSetFlags(up, mask)
-    q.CGEventPost(q.kCGHIDEventTap, down)
-    time.sleep(0.03)
-    q.CGEventPost(q.kCGHIDEventTap, up)
-    time.sleep(0.04)
+    _post_quartz_key(code, mask=mask, hold_s=0.03)
+
+
+def _mac_quartz_press(names, fallback_fn, interval=0.01):
+    from pyautogui import _pyautogui_osx as osx
+    for k in names:
+        code = osx.keyboardMapping.get(k)
+        if code is None:
+            fallback_fn([k], interval=interval)
+        else:
+            _post_quartz_key(code, mask=0, hold_s=0.04)
 
 
 @desktop
@@ -297,12 +382,16 @@ def keyboard_action(action,text="",keys=None,interval=.01):
             g.hotkey("command","v")
     elif action in ("press","hotkey"):
         names = [k.strip().lower() for k in keys or text.split("+")]
-        aliases = {"cmd":"command","win":"command","option":"alt","return":"enter"}
+        aliases = {"cmd":"command","win":"command","option":"alt","return":"enter","esc":"escape","del":"backspace"}
         names = [aliases.get(k,k) for k in names]
         if not names or not all(g.isValidKey(k) for k in names):
             raise ValueError("Unsupported key")
-        if action=="press":
-            g.press(names,interval=interval)
+        has_mod = len(names) > 1 and any(k in {"command", "ctrl", "control", "alt", "shift"} for k in names)
+        if action=="press" and not has_mod:
+            if is_real_mac:
+                _mac_quartz_press(names, g.press, interval=interval)
+            else:
+                g.press(names,interval=interval)
         elif is_real_mac:
             _mac_quartz_hotkey(names, g.hotkey)
         else:

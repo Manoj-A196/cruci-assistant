@@ -28,6 +28,21 @@ def test_opt_in(monkeypatch):
 def test_mac_shortcuts(control):
     assert mac.keyboard_action("hotkey",keys=["cmd","c"])["ok"]
     control.hotkey.assert_called_once_with("command","c")
+    assert mac.keyboard_action("press", text="return")["ok"]
+    control.press.assert_called_once_with(["enter"], interval=0.01)
+
+
+def test_click_ui_element_ax_fallback(control, monkeypatch):
+    monkeypatch.setattr(mac, "labels", lambda title: [])
+    monkeypatch.setattr(mac, "_ax_elements", lambda title: [dict(text="Send", x=410, y=760)])
+    monkeypatch.setattr(mac, "input_gui", lambda: type("FakePyAutoGUI", (), {
+        "__name__": "pyautogui",
+        "size": staticmethod(lambda: (1440, 900)),
+        "click": control.click,
+    })())
+    res = mac.click_ui_element("Send", window_title="")
+    assert res["ok"] is True
+    assert control.click.call_args.args == (410, 760)
 
 
 def test_coordinates(control):
