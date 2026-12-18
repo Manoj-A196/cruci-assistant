@@ -684,7 +684,7 @@
         } else if (msg.type === "error") {
           appendMsg("tool", "❌ " + msg.message);
           voiceError = msg.message;
-          if (/GEMINI_API_KEY|Unauthorized|Call already answered|Call ended/i.test(String(msg.message || ""))) {
+          if (/GEMINI_API_KEY|Unauthorized|Call already answered|Call ended|1007|not supported/i.test(String(msg.message || ""))) {
             liveFatalError = true;
           }
           setOrbState("", msg.message);

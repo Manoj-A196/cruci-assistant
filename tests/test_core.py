@@ -66,9 +66,11 @@ def test_gemini_tools_and_live_config():
     assert live_cfg.proactivity.proactive_video is True
     assert live_cfg.thinking_config is not None
     assert str(live_cfg.thinking_config.thinking_level).endswith("LOW")
-    assert str(_build_live_config(config.AssistantPreferences(thinking_level="minimal"), "x").thinking_config.thinking_level).endswith("MINIMAL")
+    assert all(d.behavior is None for d in live_cfg.tools[0].function_declarations)
+    min_cfg = _build_live_config(config.AssistantPreferences(thinking_level="minimal"), "x")
+    assert str(min_cfg.thinking_config.thinking_level).endswith("MINIMAL")
+    assert all(str(d.behavior).endswith("BLOCKING") for d in min_cfg.tools[0].function_declarations)
     assert live_cfg.realtime_input_config is not None
-    assert all(str(d.behavior).endswith("BLOCKING") for d in live_cfg.tools[0].function_declarations)
 
 
 def test_audio_transcoding_roundtrip():

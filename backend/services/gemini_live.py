@@ -59,12 +59,13 @@ def _build_live_config(
     tl = (getattr(prefs, "thinking_level", "low") or "low").lower().strip()
     if tl in ("", "none"):
         tl = "low"
+    use_bg_thinking = tl in ("low", "medium", "high")
 
     kwargs: dict[str, Any] = {
         "response_modalities": ["AUDIO"],
         "tools": get_gemini_tools(
             include_background_launcher=True,
-            live_blocking=True,
+            live_blocking=not use_bg_thinking,
         ),
         "speech_config": types.SpeechConfig(**speech_kwargs),
         "system_instruction": types.Content(
@@ -75,7 +76,7 @@ def _build_live_config(
     fields = getattr(types.LiveConnectConfig, "model_fields", {})
     if "thinking_config" in fields and hasattr(types, "ThinkingConfig"):
         kwargs["thinking_config"] = types.ThinkingConfig(
-            thinking_level=tl if tl in ("minimal", "low", "medium", "high") else "low"
+            thinking_level=tl if use_bg_thinking else "minimal"
         )
     if (
         "realtime_input_config" in fields
