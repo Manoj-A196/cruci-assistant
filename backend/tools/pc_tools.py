@@ -98,11 +98,52 @@ def capture_screenshot(max_width=1280,quality=75,include_ocr=True):
     return dict(ok=True,**result)
 
 
+_INVISIBLE_CHARS = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\ufeff"), None)
+_APP_ALIASES = {
+    "chrome": "Google Chrome",
+    "google chrome": "Google Chrome",
+    "brave": "Brave Browser",
+    "brave browser": "Brave Browser",
+    "safari": "Safari",
+    "whatsapp": "WhatsApp",
+    "youtube": "YouTube",
+    "chatgpt": "ChatGPT",
+    "vscode": "Visual Studio Code",
+    "vs code": "Visual Studio Code",
+    "code": "Visual Studio Code",
+    "settings": "System Settings",
+    "ms-settings:": "System Settings",
+    "notepad": "TextEdit",
+    "explorer": "Finder",
+    "calc": "Calculator",
+}
+_DOC_EXTS = {".txt", ".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".md", ".csv", ".py", ".json", ".log"}
+
+
+def _clean_app_name(name: str) -> str:
+    return (name or "").translate(_INVISIBLE_CHARS).strip()
+
+
+def _looks_like_web_target(target: str) -> bool:
+    if not target or target.startswith(("/", ".", "~")) or any(ch.isspace() for ch in target):
+        return False
+    host = target.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "." not in host or ".." in target:
+        return False
+    ext = "." + host.rsplit(".", 1)[-1].casefold()
+    if ext in _DOC_EXTS:
+        return False
+    labels = host.split(".")
+    return len(labels) >= 2 and all(lbl and all(c.isalnum() or c == "-" for c in lbl) for lbl in labels) and labels[-1].isalpha() and len(labels[-1]) >= 2
+
+
 def require_front(title):
     if title:
         import AppKit
-        name = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().localizedName()
-        if title.casefold() not in name.casefold():
+        name = _clean_app_name(AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().localizedName())
+        clean = _clean_app_name(title)
+        resolved = _APP_ALIASES.get(clean.casefold(), clean)
+        if clean.casefold() not in name.casefold() and resolved.casefold() not in name.casefold():
             raise ValueError("Focus the requested app first.")
 
 
@@ -202,22 +243,26 @@ def clipboard_action(action="get",text=""):
 
 @desktop
 def open_app_or_file(target,verify_screen=True):
-    target = target.strip()
-    aliases = {"chrome":"Google Chrome","settings":"System Settings","ms-settings:":"System Settings",
-               "notepad":"TextEdit","explorer":"Finder","calc":"Calculator"}
-    if urlsplit(target).scheme=="https" and urlsplit(target).hostname:
+    target = _clean_app_name(target)
+    parsed = urlsplit(target)
+    if parsed.scheme in ("http", "https") and parsed.hostname:
         args = [target]
+    elif target.casefold().endswith(".app") and "/" not in target and ".." not in target:
+        app_name = target[:-4].strip()
+        args = ["-a", _APP_ALIASES.get(app_name.casefold(), app_name)]
+    elif _looks_like_web_target(target):
+        args = [f"https://{target}"]
     elif "/" in target or "." in target:
         path = workspace.resolve(target)
         if not path.is_file() or path.suffix.lower() not in ".txt .pdf .docx .xlsx .pptx .png .jpg .jpeg .md .csv".split():
             raise ValueError("Choose a workspace document.")
         args = [str(path)]
     elif target and not target.startswith("-"):
-        args = ["-a",aliases.get(target.casefold(),target)]
+        args = ["-a", _APP_ALIASES.get(target.casefold(), target)]
     else:
         raise ValueError("Invalid app name")
     subprocess.run(["/usr/bin/open",*args],check=True,timeout=10)
-    return dict(ok=True,target=target)
+    return dict(ok=True,target=target,opened=args[-1])
 
 
 @desktop
@@ -226,13 +271,23 @@ def manage_window(action,window_title="",verify_screen=True):
     ws = a.NSWorkspace.sharedWorkspace()
     apps = [p for p in ws.runningApplications() if p.activationPolicy()==0]
     if action=="list":
-        return dict(ok=True,windows=[str(p.localizedName()) for p in apps])
+        return dict(ok=True,windows=[_clean_app_name(str(p.localizedName())) for p in apps])
     if action=="minimize_all":
         for app in apps:
-            if app.localizedName()!="Finder":
+            if _clean_app_name(str(app.localizedName()))!="Finder":
                 app.hide()
         return dict(ok=True)
-    matches = [p for p in apps if window_title and window_title.casefold()==p.localizedName().casefold()]
+    clean = _clean_app_name(window_title)
+    wanted = _APP_ALIASES.get(clean.casefold(), clean).casefold()
+    matches = [p for p in apps if wanted and wanted==_clean_app_name(str(p.localizedName())).casefold()]
+    if not matches and clean:
+        sub_matches = [
+            p for p in apps
+            if clean.casefold() in _clean_app_name(str(p.localizedName())).casefold()
+            or wanted in _clean_app_name(str(p.localizedName())).casefold()
+        ]
+        if len(sub_matches)==1:
+            matches = sub_matches
     if len(matches)!=1:
         raise ValueError("Specify one exact app name from list.")
     app = matches[0]

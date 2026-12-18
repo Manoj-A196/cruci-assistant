@@ -49,8 +49,49 @@ def test_open(control,monkeypatch):
     monkeypatch.setattr(mac.subprocess,"run",run)
     assert mac.open_app_or_file("settings")["ok"]
     assert run.call_args.args[0]==["/usr/bin/open","-a","System Settings"]
+    assert mac.open_app_or_file("zomato.com")["ok"]
+    assert run.call_args.args[0]==["/usr/bin/open","https://zomato.com"]
+    assert mac.open_app_or_file("youtube.com/results?search_query=tamil")["ok"]
+    assert run.call_args.args[0]==["/usr/bin/open","https://youtube.com/results?search_query=tamil"]
+    assert mac.open_app_or_file("WhatsApp.app")["ok"]
+    assert run.call_args.args[0]==["/usr/bin/open","-a","WhatsApp"]
+    assert mac.open_app_or_file("brave")["ok"]
+    assert run.call_args.args[0]==["/usr/bin/open","-a","Brave Browser"]
     assert not mac.open_app_or_file("/etc/passwd")["ok"]
-    assert run.call_count==1
+    assert run.call_count==5
+
+
+def test_manage_window_invisible_marks_and_aliases(control, monkeypatch):
+    import sys, types
+
+    class FakeApp:
+        def __init__(self, name):
+            self._name = name
+            self.activated = False
+
+        def activationPolicy(self):
+            return 0
+
+        def localizedName(self):
+            return self._name
+
+        def activateWithOptions_(self, _opts):
+            self.activated = True
+            return True
+
+    wa = FakeApp("\u200eWhatsApp")
+    br = FakeApp("Brave Browser")
+    fake_ws = types.SimpleNamespace(runningApplications=lambda: [wa, br])
+    fake_appkit = types.SimpleNamespace(
+        NSWorkspace=types.SimpleNamespace(sharedWorkspace=lambda: fake_ws),
+        NSApplicationActivateIgnoringOtherApps=1,
+    )
+    monkeypatch.setitem(sys.modules, "AppKit", fake_appkit)
+
+    listed = mac.manage_window("list")
+    assert listed["ok"] and listed["windows"] == ["WhatsApp", "Brave Browser"]
+    assert mac.manage_window("focus", "WhatsApp")["ok"] and wa.activated
+    assert mac.manage_window("focus", "Brave")["ok"] and br.activated
 
 
 def test_voice():

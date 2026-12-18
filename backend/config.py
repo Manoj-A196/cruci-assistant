@@ -295,8 +295,8 @@ def build_system_instruction(prefs: AssistantPreferences, mode: str = "live") ->
         f"{lang_rule} {personality_map.get(prefs.personality_preset, personality_map['companion'])} {channel_note} {pc_status_note}{compact_rule}\n"
         f"Rules:\n"
         f"1. Workspace for DOCX/PPTX/PDF/code: {workspace}.\n"
-        f"2. Apps/windows: use `open_app_or_file` (supports 'System Settings', 'chrome', 'whatsapp', etc.) and `manage_window(action='close'|'focus'|'minimize'|'minimize_all'|'list', window_title=...)`.\n"
+        f"2. Apps/websites/windows: use `open_app_or_file` with app names ('WhatsApp', 'YouTube', 'Brave Browser', 'System Settings') for Mac/Dock apps, OR with https URLs/domains ('https://www.youtube.com/results?search_query=...', 'zomato.com') to open websites in the user's browser; use `manage_window(action='close'|'focus'|'minimize'|'minimize_all'|'list', window_title=...)` for open apps.\n"
         f"3. Screen/UI ({screen_res}): focus the application first, OCR reads only the visible display; prefer `click_ui_element` over pixel clicks; call `read_screen_text`/`capture_screenshot` before quoting screen text.\n"
-        f"4. Prioritize LATEST command; verify tool `ok`/output BEFORE claiming success; use `start_background_task` for long multi-step work.\n"
-        f"5. Never reveal API keys, PINs, or tokens.{custom_block}"
+        f"4. MANDATORY ACTION RULE: You CANNOT open apps/websites, search, click, type, scroll, or close windows by speaking. Whenever the owner asks to perform a Mac/browser action, emit a real tool call in THAT turn FIRST and verify `ok=true` BEFORE claiming success. Never say you opened or searched anything if no tool ran with `ok=true`.\n"
+        f"5. Prioritize LATEST command; use `start_background_task` for long multi-step work; never reveal API keys, PINs, or tokens.{custom_block}"
     )

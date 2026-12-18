@@ -211,6 +211,9 @@ async def _run_session(ws_url: str, device_name: str) -> None:
             rpc_id = str(msg.get("id", "")).strip()
             tool_name = str(msg.get("tool", "")).strip()
             result = await dispatch_bridge_rpc(tool_name, msg.get("args") or {})
+            ok = result.get("ok") if isinstance(result, dict) else True
+            err = "" if ok else f" ({result.get('error', '')})" if isinstance(result, dict) else ""
+            print(f"[RPC] {tool_name} -> ok={ok}{err}")
             await send_json({"type": "rpc_result", "id": rpc_id, "result": result})
 
         hb_task = asyncio.create_task(heartbeat_loop())

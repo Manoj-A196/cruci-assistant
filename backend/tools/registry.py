@@ -214,11 +214,11 @@ def get_gemini_tools(
         ),
         types.FunctionDeclaration(
             name="open_app_or_file",
-            description="Open a Mac app by name, workspace document or HTTPS URL.",
+            description="Open a Mac/Dock app by name (e.g. 'WhatsApp', 'YouTube', 'Brave Browser', 'System Settings'), a workspace document, or a website URL/domain (e.g. 'https://youtube.com', 'zomato.com') in the default browser.",
             parameters={
                 "type": "OBJECT",
                 "properties": {
-                    "target": {"type": "STRING", "description": "App name, file path, or https URL"},
+                    "target": {"type": "STRING", "description": "App name, workspace file path, or website URL/domain"},
                 },
                 "required": ["target"],
             },
