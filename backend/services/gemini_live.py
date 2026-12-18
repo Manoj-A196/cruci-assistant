@@ -179,18 +179,20 @@ async def handle_live_websocket(
 
     continuity = await asyncio.to_thread(
         get_continuity_context,
-        limit_messages=8,
-        limit_activity=5,
+        limit_messages=4,
+        limit_activity=4,
         local_first=True,
     )
     if continuity:
         sys_prompt += (
-            "\n\nCONTINUITY MEMORY (recent conversation, tasks, and tool logs across laptop & mobile):\n"
+            "\n\nCONTINUITY MEMORY (recent context):\n"
             + continuity
-            + "\nIf the owner asks to continue earlier work or asks what happened recently, use this context."
+            + "\nUse this for continuity only; always execute fresh tools for new commands."
         )
 
     sys_prompt = apply_voice_delivery(sys_prompt, prefs)
+    if mode != "phone":
+        sys_prompt += "\nREMINDER: Execute required Mac/browser tool calls FIRST and confirm ok=true before saying an action is done."
     live_config = _build_live_config(prefs, sys_prompt)
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
 

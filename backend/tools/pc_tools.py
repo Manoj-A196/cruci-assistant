@@ -1,5 +1,5 @@
 """Local macOS controls. No shell commands from model input."""
-import base64, io, os, subprocess, sys
+import base64, io, os, subprocess, sys, tempfile, time
 from functools import wraps
 from urllib.parse import urlsplit
 import psutil
@@ -40,9 +40,20 @@ def input_gui():
     return gui()
 
 
+def _pump_runloop(wait_s=0.05):
+    try:
+        import Foundation
+        Foundation.NSRunLoop.currentRunLoop().runUntilDate_(
+            Foundation.NSDate.dateWithTimeIntervalSinceNow_(wait_s)
+        )
+    except Exception:
+        pass
+
+
 @desktop
 def get_system_status():
     import AppKit
+    _pump_runloop(0.03)
     v = psutil.virtual_memory()
     d = psutil.disk_usage(str(DATA_DIR))
     b = psutil.sensors_battery()
@@ -54,19 +65,48 @@ def get_system_status():
                 disk_c_free_gb=gb(d.free),disk_c_total_gb=gb(d.total),
                 battery_percent=b.percent if b else None,power_plugged=b.power_plugged if b else None,
                 screen_resolution="%dx%d"%tuple(gui().size()),
-                active_window={"title":str(app.localizedName()) if app else ""},
+                active_window={"title":_clean_app_name(str(app.localizedName())) if app else ""},
                 top_processes=sorted(tasks,key=lambda t:t["memory_percent"] or 0, reverse=True)[:6])
 
 
-def frame():
+def _capture_screen_bytes(fmt="png"):
     import Quartz as q
-    from PIL import Image
     if not q.CGPreflightScreenCaptureAccess() and not q.CGRequestScreenCaptureAccess():
         raise PermissionError("Screen Recording permission required. Restart CRUCI after granting access.")
+    if os.path.exists("/usr/sbin/screencapture"):
+        with tempfile.NamedTemporaryFile(suffix=f".{fmt}", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
+            subprocess.run(
+                ["/usr/sbin/screencapture", "-x", "-D", "1", "-t", fmt, tmp_path],
+                check=True,
+                timeout=6,
+            )
+            with open(tmp_path, "rb") as f:
+                data = f.read()
+            if data:
+                return data
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    from PIL import Image
     import mss
     with mss.mss() as screen:
         shot = screen.grab(screen.monitors[1])
-        return Image.frombytes("RGB",shot.size,shot.rgb)
+        img = Image.frombytes("RGB", shot.size, shot.rgb)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG" if fmt == "jpg" else "PNG")
+        return buf.getvalue()
+
+
+def frame():
+    from PIL import Image
+    raw = _capture_screen_bytes("jpg")
+    img = Image.open(io.BytesIO(raw))
+    img.load()
+    return img.convert("RGB")
 
 
 def capture_preview_frame(max_width=1024,quality=65):
@@ -140,6 +180,7 @@ def _looks_like_web_target(target: str) -> bool:
 def require_front(title):
     if title:
         import AppKit
+        _pump_runloop(0.05)
         name = _clean_app_name(AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().localizedName())
         clean = _clean_app_name(title)
         resolved = _APP_ALIASES.get(clean.casefold(), clean)
@@ -151,9 +192,8 @@ def labels(title):
     import Vision
     from Foundation import NSData
     require_front(title)
-    buf = io.BytesIO()
-    frame().save(buf,format="PNG")
-    data = NSData.dataWithBytes_length_(buf.getvalue(),buf.tell())
+    raw = _capture_screen_bytes("png")
+    data = NSData.dataWithBytes_length_(raw, len(raw))
     req = Vision.VNRecognizeTextRequest.alloc().init()
     handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data,{})
     ok,err = handler.performRequests_error_([req],None)
@@ -208,13 +248,53 @@ def mouse_action(action,x=None,y=None,button="left",scroll_amount=0,coordinate_s
     return dict(ok=True,x=x,y=y)
 
 
+def _mac_quartz_hotkey(names, fallback_fn):
+    import Quartz as q
+    from pyautogui import _pyautogui_osx as osx
+    mod_flags = {
+        "command": q.kCGEventFlagMaskCommand,
+        "ctrl": q.kCGEventFlagMaskControl,
+        "control": q.kCGEventFlagMaskControl,
+        "alt": q.kCGEventFlagMaskAlternate,
+        "shift": q.kCGEventFlagMaskShift,
+    }
+    mask = 0
+    keys_only = []
+    for n in names:
+        if n in mod_flags:
+            mask |= mod_flags[n]
+        else:
+            keys_only.append(n)
+    if len(keys_only) != 1 or not mask:
+        return fallback_fn(*names)
+    key_name = keys_only[0]
+    code = osx.keyboardMapping.get(key_name)
+    if code is None:
+        return fallback_fn(*names)
+    down = q.CGEventCreateKeyboardEvent(None, code, True)
+    up = q.CGEventCreateKeyboardEvent(None, code, False)
+    q.CGEventSetFlags(down, mask)
+    q.CGEventSetFlags(up, mask)
+    q.CGEventPost(q.kCGHIDEventTap, down)
+    time.sleep(0.03)
+    q.CGEventPost(q.kCGHIDEventTap, up)
+    time.sleep(0.04)
+
+
 @desktop
 def keyboard_action(action,text="",keys=None,interval=.01):
     g = input_gui()
+    is_real_mac = getattr(g, "__name__", "") == "pyautogui"
     if action in ("type","paste_text"):
-        import pyperclip
-        pyperclip.copy(text)
-        g.hotkey("command","v")
+        if is_real_mac:
+            subprocess.run(["/usr/bin/pbcopy"], input=(text or "").encode("utf-8"), check=True, timeout=5)
+            time.sleep(0.05)
+            _mac_quartz_hotkey(["command", "v"], g.hotkey)
+            time.sleep(0.05)
+        else:
+            import pyperclip
+            pyperclip.copy(text)
+            g.hotkey("command","v")
     elif action in ("press","hotkey"):
         names = [k.strip().lower() for k in keys or text.split("+")]
         aliases = {"cmd":"command","win":"command","option":"alt","return":"enter"}
@@ -223,6 +303,8 @@ def keyboard_action(action,text="",keys=None,interval=.01):
             raise ValueError("Unsupported key")
         if action=="press":
             g.press(names,interval=interval)
+        elif is_real_mac:
+            _mac_quartz_hotkey(names, g.hotkey)
         else:
             g.hotkey(*names)
     else:
@@ -262,12 +344,32 @@ def open_app_or_file(target,verify_screen=True):
     else:
         raise ValueError("Invalid app name")
     subprocess.run(["/usr/bin/open",*args],check=True,timeout=10)
+    _pump_runloop(0.25)
     return dict(ok=True,target=target,opened=args[-1])
+
+
+def _activate_app(app, app_module):
+    ok = bool(app.activateWithOptions_(app_module.NSApplicationActivateIgnoringOtherApps))
+    if not hasattr(app, "isActive"):
+        return ok
+    for _ in range(10):
+        _pump_runloop(0.05)
+        if app.isActive():
+            return True
+    name = _clean_app_name(str(app.localizedName()))
+    if name:
+        subprocess.run(["/usr/bin/open", "-a", name], check=False, timeout=5)
+        for _ in range(14):
+            _pump_runloop(0.05)
+            if app.isActive():
+                return True
+    return bool(app.isActive())
 
 
 @desktop
 def manage_window(action,window_title="",verify_screen=True):
     import AppKit as a
+    _pump_runloop(0.03)
     ws = a.NSWorkspace.sharedWorkspace()
     apps = [p for p in ws.runningApplications() if p.activationPolicy()==0]
     if action=="list":
@@ -292,9 +394,12 @@ def manage_window(action,window_title="",verify_screen=True):
         raise ValueError("Specify one exact app name from list.")
     app = matches[0]
     if action=="focus":
-        return dict(ok=bool(app.activateWithOptions_(a.NSApplicationActivateIgnoringOtherApps)))
-    if not app.isActive():
-        raise ValueError("Focus this app first.")
+        if not _activate_app(app, a):
+            raise ValueError("Could not focus app.")
+        return dict(ok=True)
+    if hasattr(app, "isActive") and not app.isActive():
+        if not _activate_app(app, a):
+            raise ValueError("Focus this app first.")
     if action in ("close","minimize"):
         return keyboard_action("hotkey",keys=["command","w" if action=="close" else "m"])
     if action=="maximize":

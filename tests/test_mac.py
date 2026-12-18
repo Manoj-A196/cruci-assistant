@@ -94,6 +94,41 @@ def test_manage_window_invisible_marks_and_aliases(control, monkeypatch):
     assert mac.manage_window("focus", "Brave")["ok"] and br.activated
 
 
+def test_manage_window_auto_focus_before_minimize(control, monkeypatch):
+    import sys, types
+
+    class StatefulApp:
+        def __init__(self, name):
+            self._name = name
+            self._active = False
+
+        def activationPolicy(self):
+            return 0
+
+        def localizedName(self):
+            return self._name
+
+        def isActive(self):
+            return self._active
+
+        def activateWithOptions_(self, _opts):
+            self._active = True
+            return True
+
+    wa = StatefulApp("\u200eWhatsApp")
+    fake_ws = types.SimpleNamespace(runningApplications=lambda: [wa])
+    fake_appkit = types.SimpleNamespace(
+        NSWorkspace=types.SimpleNamespace(sharedWorkspace=lambda: fake_ws),
+        NSApplicationActivateIgnoringOtherApps=1,
+    )
+    monkeypatch.setitem(sys.modules, "AppKit", fake_appkit)
+
+    res = mac.manage_window("minimize", "WhatsApp")
+    assert res["ok"] is True
+    assert wa.isActive() is True
+    control.hotkey.assert_called_once_with("command", "m")
+
+
 def test_voice():
     assert AssistantPreferences().assistant_name=="CRUCI"
     assert AssistantPreferences().voice_name=="Sulafat"
