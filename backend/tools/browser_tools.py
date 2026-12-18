@@ -166,6 +166,13 @@ async def browser_automate(
                     pass
             page_title = await page.title()
             current_url = page.url
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": f"Browser automation step failed: {exc}",
+                "logs": logs,
+                "url": page.url,
+            }
         finally:
             await context.close()
             await browser.close()

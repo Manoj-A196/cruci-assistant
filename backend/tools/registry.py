@@ -95,7 +95,7 @@ def get_gemini_tools(
             parameters={
                 "type": "OBJECT",
                 "properties": {
-                    "window_title": {"type": "STRING", "description": "Optional window title"},
+                    "window_title": {"type": "STRING", "description": "Optional Mac app or window title (e.g. 'WhatsApp', 'Brave Browser', or omit for active window). Never pass a button/contact name."},
                     "full_screen": {"type": "BOOLEAN", "description": "Scan full desktop"},
                 },
             },
@@ -107,7 +107,7 @@ def get_gemini_tools(
                 "type": "OBJECT",
                 "properties": {
                     "text": {"type": "STRING", "description": "Visible label text to click"},
-                    "window_title": {"type": "STRING", "description": "Optional window title"},
+                    "window_title": {"type": "STRING", "description": "Optional Mac app or window title (e.g. 'WhatsApp', 'Brave Browser', or omit for active window). Never pass a button/contact name."},
                     "double_click": {"type": "BOOLEAN", "description": "Double-click"},
                     "occurrence": {"type": "INTEGER", "description": "1-based match index"},
                 },
@@ -120,7 +120,7 @@ def get_gemini_tools(
             parameters={
                 "type": "OBJECT",
                 "properties": {
-                    "window_title": {"type": "STRING", "description": "Optional window title"},
+                    "window_title": {"type": "STRING", "description": "Optional Mac app or window title (e.g. 'WhatsApp', 'Brave Browser', or omit for active window)."},
                 },
             },
         ),

@@ -267,10 +267,12 @@ def build_system_instruction(prefs: AssistantPreferences, mode: str = "live") ->
 
     screen_res = "desktop"
     pc_status_note = ""
+    remote_mac_active = False
     try:
-        from backend.services.pc_bridge import get_status_snapshot
+        from backend.services.pc_bridge import get_status_snapshot, local_desktop_available
 
         snap = get_status_snapshot()
+        remote_mac_active = bool(snap["pc_online"] and not local_desktop_available())
         if snap["pc_online"]:
             names = ", ".join(d["device_name"] for d in snap["devices"])
             pc_status_note = f"Mac: ONLINE ({snap['active_device_name'] or names}; all: {names})."
@@ -288,15 +290,20 @@ def build_system_instruction(prefs: AssistantPreferences, mode: str = "live") ->
     from backend.services.assistant_hub import policy_text
     compact_rule = " Keep replies concise & token-efficient (no filler)." if getattr(prefs, "token_efficient_mode", True) else ""
     custom_block = f"\nOwner note: {prefs.custom_instructions.strip()}" if prefs.custom_instructions.strip() else ""
+    ws_rule = (
+        "Mac CRUCI Workspace (use relative paths like '.' or 'Documents/file.docx' in `workspace_files`; to open the folder in Finder call `open_app_or_file('workspace')`, never a Linux `/data/...` path)"
+        if remote_mac_active
+        else f"{workspace} (or `open_app_or_file('workspace')` to open in Finder)"
+    )
 
     return (
         policy_text() + "\n"
         f"You are {prefs.assistant_name}, personal AI on {prefs.owner_name}'s Mac.\n"
         f"{lang_rule} {personality_map.get(prefs.personality_preset, personality_map['companion'])} {channel_note} {pc_status_note}{compact_rule}\n"
         f"Rules:\n"
-        f"1. Workspace for DOCX/PPTX/PDF/code: {workspace}.\n"
-        f"2. Apps/websites/windows: use `open_app_or_file` with app names ('WhatsApp', 'YouTube', 'Brave Browser', 'System Settings') for Mac/Dock apps, OR with https URLs/domains ('https://www.youtube.com/results?search_query=...', 'zomato.com') to open websites in the user's browser; use `manage_window(action='close'|'focus'|'minimize'|'minimize_all'|'list', window_title=...)` for open apps.\n"
-        f"3. Screen/UI ({screen_res}): focus the app first (`open_app_or_file` or `manage_window(action='focus')`), use `read_screen_text`/`capture_screenshot` to inspect what is visible, and prefer `click_ui_element` over pixel coordinates. When replacing text in a search/input field, focus the input (e.g. `command+f` in WhatsApp or click the box), clear it (`command+a` then `backspace`), then `keyboard_action(action='type', text=...)` (no trailing newline). To send a chat message in WhatsApp, call `keyboard_action(action='press', keys=['enter'])` and if it stays in the draft box, call `click_ui_element(text='Send', window_title='WhatsApp')`. Verify the updated screen before claiming an action completed.\n"
+        f"1. Workspace for DOCX/PPTX/PDF/code: {ws_rule}.\n"
+        f"2. Apps/websites/windows: use `open_app_or_file` with app names ('WhatsApp', 'YouTube', 'Brave Browser', 'System Settings', 'Wi-Fi', 'Zoom', 'workspace') for Mac/Dock apps, settings panes, or workspace folders, OR with https URLs/domains ('https://www.youtube.com/results?search_query=...', 'zomato.com') to open websites in the user's browser; use `manage_window(action='close'|'focus'|'minimize'|'minimize_all'|'list', window_title=...)` for open apps.\n"
+        f"3. Screen/UI ({screen_res}): focus the app first (`open_app_or_file` or `manage_window(action='focus')`), use `read_screen_text`/`capture_screenshot` to inspect what is visible, and prefer `click_ui_element` over pixel coordinates. In `click_ui_element`/`list_ui_elements`/`read_screen_text`, set `window_title` to the Mac app name (e.g. 'WhatsApp', 'Brave Browser') or omit it—never pass a button or contact name as `window_title`. When replacing text in a search/input field, focus the input (e.g. `command+f` in WhatsApp or click the box), clear it (`command+a` then `backspace`), then `keyboard_action(action='type', text=...)` (no trailing newline). To send a chat message in WhatsApp, call `keyboard_action(action='press', keys=['enter'])` and if it stays in the draft box, call `click_ui_element(text='Send', window_title='WhatsApp')`. Verify the updated screen before claiming an action completed.\n"
         f"4. MANDATORY ACTION RULE: You CANNOT open apps/websites, search, click, type, scroll, or close windows by speaking. Whenever the owner asks to perform a Mac/browser action, emit a real tool call in THAT turn FIRST and verify `ok=true` BEFORE claiming success. Never say you opened or searched anything if no tool ran with `ok=true`.\n"
         f"5. Prioritize LATEST command; use `start_background_task` for long multi-step work; never reveal API keys, PINs, or tokens.{custom_block}"
     )

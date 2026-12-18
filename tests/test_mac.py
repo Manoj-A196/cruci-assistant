@@ -76,6 +76,55 @@ def test_open(control,monkeypatch):
     assert run.call_count==5
 
 
+def test_open_folder_aliases_and_fallback(control, monkeypatch, tmp_path):
+    monkeypatch.setattr(mac.workspace, "root", lambda: tmp_path)
+    monkeypatch.setattr(mac, "_is_real_mac_runtime", lambda: False)
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:2] == ["/usr/bin/open", "-a"] and cmd[2] == "zoom.us":
+            raise mac.subprocess.CalledProcessError(1, cmd)
+        if cmd[:2] == ["/usr/bin/open", "-a"] and cmd[2] == "MissingAppXYZ":
+            raise mac.subprocess.CalledProcessError(1, cmd)
+        return Mock(returncode=0)
+
+    monkeypatch.setattr(mac.subprocess, "run", fake_run)
+    zoom_app = tmp_path / "zoom.us.app"
+    zoom_app.mkdir()
+    monkeypatch.setattr(mac, "_discover_installed_apps", lambda: [("zoom.us", zoom_app), ("WhatsApp", tmp_path / "WhatsApp.app")])
+
+    dl_dir = tmp_path / "Downloads"
+    dl_dir.mkdir()
+    assert mac.open_app_or_file("workspace")["opened"] == str(tmp_path)
+    assert calls[-1] == ["/usr/bin/open", str(tmp_path)]
+    assert mac.open_app_or_file("Downloads")["opened"] == str(dl_dir)
+    assert mac.open_app_or_file("/data/college_workspace")["opened"] == str(tmp_path)
+    assert mac.open_app_or_file("Wi-Fi")["opened"].startswith("x-apple.systempreferences:")
+    assert mac.open_app_or_file("Zoom")["opened"] == "zoom.us"
+    assert calls[-1] == ["/usr/bin/open", str(zoom_app)]
+    missing = mac.open_app_or_file("MissingAppXYZ")
+    assert missing["ok"] is False
+    assert "not installed on this Mac" in missing["error"]
+
+
+def test_require_front_composite_and_mismatch(control, monkeypatch):
+    import sys, types
+
+    fake_fm = types.SimpleNamespace(localizedName=lambda: "\u200eWhatsApp", processIdentifier=lambda: 3279)
+    fake_ws = types.SimpleNamespace(frontmostApplication=lambda: fake_fm)
+    fake_appkit = types.SimpleNamespace(NSWorkspace=types.SimpleNamespace(sharedWorkspace=lambda: fake_ws))
+    monkeypatch.setitem(sys.modules, "AppKit", fake_appkit)
+
+    mac.require_front("WhatsApp")
+    mac.require_front("WhatsApp Desktop")
+    mac.require_front("WhatsApp - Chats")
+
+    with pytest.raises(ValueError, match="Focus the requested app first"):
+        mac.require_front("Search")
+
+
 def test_manage_window_invisible_marks_and_aliases(control, monkeypatch):
     import sys, types
 
@@ -142,6 +191,14 @@ def test_manage_window_auto_focus_before_minimize(control, monkeypatch):
     assert res["ok"] is True
     assert wa.isActive() is True
     control.hotkey.assert_called_once_with("command", "m")
+
+    wa._active = False
+    assert mac.manage_window("focus", "WhatsApp - Chats")["ok"] is True
+    assert wa.isActive() is True
+
+    fake_ws.frontmostApplication = lambda: wa
+    assert mac.manage_window("close", "")["ok"] is True
+    assert control.hotkey.call_args.args == ("command", "w")
 
 
 def test_voice():

@@ -216,8 +216,13 @@ async def _run_session(ws_url: str, device_name: str) -> None:
             meta = ""
             if tool_name == "keyboard_action" and isinstance(args, dict):
                 meta = f"({args.get('action')}, keys={args.get('keys')}, text_len={len(str(args.get('text') or ''))})"
-            elif tool_name in ("open_app_or_file", "manage_window", "click_ui_element") and isinstance(args, dict):
-                meta = f"({args.get('action') or args.get('target') or args.get('text') or ''})"
+            elif tool_name in ("open_app_or_file", "manage_window", "click_ui_element", "list_ui_elements", "read_screen_text") and isinstance(args, dict):
+                primary = args.get("action") or args.get("target") or args.get("text") or ""
+                wt = args.get("window_title")
+                meta = f"({primary}{f', win={wt!r}' if wt else ''})"
+            elif tool_name == "browser_automate" and isinstance(args, dict):
+                steps = [s.get("type") for s in (args.get("actions") or []) if isinstance(s, dict)]
+                meta = f"(steps={steps})"
             err = "" if ok else f" ({result.get('error', '')})" if isinstance(result, dict) else ""
             print(f"[RPC] {tool_name}{meta} -> ok={ok}{err}")
             await send_json({"type": "rpc_result", "id": rpc_id, "result": result})

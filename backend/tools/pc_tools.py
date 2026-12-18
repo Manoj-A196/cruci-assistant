@@ -1,6 +1,7 @@
 """Local macOS controls. No shell commands from model input."""
-import base64, io, os, subprocess, sys, tempfile, time
+import base64, difflib, io, os, re, subprocess, sys, tempfile, time
 from functools import wraps
+from pathlib import Path
 from urllib.parse import urlsplit
 import psutil
 from backend.config import DATA_DIR
@@ -8,6 +9,7 @@ from backend.tools import workspace
 
 SCREENSHOT_DIR = DATA_DIR / "screenshots"
 SCREENSHOT_DIR.mkdir(exist_ok=True)
+_ORIG_SUBPROCESS_RUN = subprocess.run
 
 
 def _desktop_unavailable(tool):
@@ -57,15 +59,18 @@ def get_system_status():
     v = psutil.virtual_memory()
     d = psutil.disk_usage(str(DATA_DIR))
     b = psutil.sensors_battery()
-    app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    front_name, _, front_wins = _frontmost_app_info(AppKit)
     gb = lambda n: round(n/1024**3,2)
     tasks = [p.info for p in psutil.process_iter(['name','pid','memory_percent'])]
+    active_info = {"title": front_name}
+    if front_wins:
+        active_info["window_title"] = front_wins[0]
     return dict(ok=True, cpu_percent=psutil.cpu_percent(interval=.1),
                 ram_percent=v.percent,ram_used_gb=gb(v.used),ram_total_gb=gb(v.total),
                 disk_c_free_gb=gb(d.free),disk_c_total_gb=gb(d.total),
                 battery_percent=b.percent if b else None,power_plugged=b.power_plugged if b else None,
                 screen_resolution="%dx%d"%tuple(gui().size()),
-                active_window={"title":_clean_app_name(str(app.localizedName())) if app else ""},
+                active_window=active_info,
                 top_processes=sorted(tasks,key=lambda t:t["memory_percent"] or 0, reverse=True)[:6])
 
 
@@ -146,22 +151,252 @@ _APP_ALIASES = {
     "brave browser": "Brave Browser",
     "safari": "Safari",
     "whatsapp": "WhatsApp",
+    "whatsapp desktop": "WhatsApp",
+    "whats app": "WhatsApp",
     "youtube": "YouTube",
     "chatgpt": "ChatGPT",
+    "chat gpt": "ChatGPT",
     "vscode": "Visual Studio Code",
     "vs code": "Visual Studio Code",
     "code": "Visual Studio Code",
+    "visual studio": "Visual Studio Code",
     "settings": "System Settings",
+    "system settings": "System Settings",
+    "system preferences": "System Settings",
     "ms-settings:": "System Settings",
     "notepad": "TextEdit",
     "explorer": "Finder",
     "calc": "Calculator",
+    "zoom": "zoom.us",
+    "zoom workplace": "zoom.us",
+    "ms word": "Microsoft Word",
+    "microsoft word": "Microsoft Word",
+    "activity monitor": "Activity Monitor",
+    "task manager": "Activity Monitor",
+    "terminal": "Terminal",
+    "command prompt": "Terminal",
+    "antigravity": "Antigravity IDE",
+    "apple music": "Music",
+    "good notes": "Goodnotes",
+    "notebook lm": "NotebookLM",
+}
+_SETTINGS_PANES = {
+    "wifi": "x-apple.systempreferences:com.apple.wifi-settings-extension",
+    "wi-fi": "x-apple.systempreferences:com.apple.wifi-settings-extension",
+    "bluetooth": "x-apple.systempreferences:com.apple.BluetoothSettings",
+    "sound": "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+    "display": "x-apple.systempreferences:com.apple.Displays-Settings.extension",
+    "displays": "x-apple.systempreferences:com.apple.Displays-Settings.extension",
+    "accessibility": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    "screen recording": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 }
 _DOC_EXTS = {".txt", ".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".md", ".csv", ".py", ".json", ".log"}
+_OPEN_DOC_EXTS = {".txt", ".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".md", ".csv", ".doc", ".ppt", ".xls", ".rtf", ".html"}
+_WS_ALIASES = {"workspace", "college_workspace", "college workspace", "collegeworkspace"}
+_WS_SUBFOLDER_ALIASES = {
+    "downloads": "Downloads",
+    "documents": "Documents",
+    "pdfs": "PDFs",
+    "presentations": "Presentations",
+}
 
 
 def _clean_app_name(name: str) -> str:
     return (name or "").translate(_INVISIBLE_CHARS).strip()
+
+
+def _is_real_mac_runtime() -> bool:
+    return sys.platform == "darwin" and subprocess.run is _ORIG_SUBPROCESS_RUN
+
+
+def _is_fake_appkit(app_module) -> bool:
+    return getattr(app_module, "__file__", None) is None or not hasattr(app_module, "NSRunningApplication")
+
+
+def _norm_app_token(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", _clean_app_name(text).casefold())
+
+
+def _discover_installed_apps() -> list[tuple[str, Path]]:
+    roots = [
+        Path("/Applications"),
+        Path("/Applications/Utilities"),
+        Path.home() / "Applications",
+        Path("/System/Applications"),
+        Path("/System/Applications/Utilities"),
+    ]
+    found: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+    for root_dir in roots:
+        if not root_dir.is_dir():
+            continue
+        try:
+            items = sorted(root_dir.iterdir(), key=lambda p: p.name.casefold())
+        except OSError:
+            continue
+        for item in items:
+            if item.suffix.casefold() == ".app" and item.is_dir():
+                key = str(item)
+                if key not in seen:
+                    seen.add(key)
+                    found.append((_clean_app_name(item.stem), item))
+            elif item.is_dir() and item.name.endswith((".localized", "Apps", "Utilities")):
+                try:
+                    subs = sorted(item.iterdir(), key=lambda p: p.name.casefold())
+                except OSError:
+                    continue
+                for sub in subs:
+                    if sub.suffix.casefold() == ".app" and sub.is_dir():
+                        key = str(sub)
+                        if key not in seen:
+                            seen.add(key)
+                            found.append((_clean_app_name(sub.stem), sub))
+    return found
+
+
+def _find_installed_app_bundle(name: str) -> tuple[str, Path | None, list[str]]:
+    clean = _clean_app_name(name)
+    apps = _discover_installed_apps()
+    norm_q = _norm_app_token(clean)
+    core = re.sub(r"\b(desktop|app|application|browser|client)\b", "", clean, flags=re.I).strip()
+    norm_core = _norm_app_token(core)
+
+    for stem, path in apps:
+        if stem.casefold() == clean.casefold() or (core and stem.casefold() == core.casefold()):
+            return stem, path, []
+    for stem, path in apps:
+        nst = _norm_app_token(stem)
+        if nst and (nst == norm_q or (len(norm_core) >= 3 and nst == norm_core)):
+            return stem, path, []
+    for stem, path in apps:
+        scf = stem.casefold()
+        ccf = clean.casefold()
+        if len(scf) >= 3 and (
+            ccf.startswith(scf + " ")
+            or scf.startswith(ccf + " ")
+            or (len(core) >= 3 and (core.casefold() == scf or scf.startswith(core.casefold() + " ") or core.casefold().startswith(scf + " ")))
+        ):
+            return stem, path, []
+    close = difflib.get_close_matches(clean, [s for s, _ in apps], n=5, cutoff=0.55)
+    return clean, None, close
+
+
+def _lsappinfo_frontmost() -> tuple[str, int | None]:
+    try:
+        asn = _ORIG_SUBPROCESS_RUN(["lsappinfo", "front"], capture_output=True, text=True, timeout=2, check=True).stdout.strip()
+        if not asn:
+            return "", None
+        info = _ORIG_SUBPROCESS_RUN(
+            ["lsappinfo", "info", "-only", "name", "-only", "pid", asn],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=True,
+        ).stdout
+        m_name = re.search(r'"(?:LSDisplayName|CFBundleName)"="([^"]+)"', info)
+        m_pid = re.search(r'"pid"=(\d+)', info)
+        return _clean_app_name(m_name.group(1) if m_name else ""), (int(m_pid.group(1)) if m_pid else None)
+    except Exception:
+        return "", None
+
+
+def _cg_onscreen_windows() -> list[dict]:
+    try:
+        import Quartz as q
+        wins = q.CGWindowListCopyWindowInfo(
+            q.kCGWindowListOptionOnScreenOnly | q.kCGWindowListExcludeDesktopElements,
+            q.kCGNullWindowID,
+        ) or []
+        out = []
+        for w in wins:
+            if w.get("kCGWindowLayer") != 0:
+                continue
+            out.append({
+                "owner": _clean_app_name(str(w.get("kCGWindowOwnerName") or "")),
+                "name": _clean_app_name(str(w.get("kCGWindowName") or "")),
+                "pid": w.get("kCGWindowOwnerPID"),
+            })
+        return out
+    except Exception:
+        return []
+
+
+def _ax_focused_window_title(pid: int | None) -> str:
+    if not pid:
+        return ""
+    try:
+        import ApplicationServices as ax
+        if not ax.AXIsProcessTrusted():
+            return ""
+        app_el = ax.AXUIElementCreateApplication(int(pid))
+        err, fw = ax.AXUIElementCopyAttributeValue(app_el, ax.kAXFocusedWindowAttribute, None)
+        if err != 0 or fw is None:
+            return ""
+        et, title = ax.AXUIElementCopyAttributeValue(fw, ax.kAXTitleAttribute, None)
+        return _clean_app_name(str(title)) if (et == 0 and isinstance(title, str)) else ""
+    except Exception:
+        return ""
+
+
+def _frontmost_app_info(app_module=None) -> tuple[str, int | None, list[str]]:
+    if app_module is None:
+        import AppKit as app_module
+    _pump_runloop(0.05)
+    if _is_fake_appkit(app_module):
+        fm = app_module.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if not fm:
+            return "", None, []
+        pid = fm.processIdentifier() if hasattr(fm, "processIdentifier") else None
+        return _clean_app_name(str(fm.localizedName())), pid, []
+
+    name, pid = _lsappinfo_frontmost()
+    if not name:
+        fm = app_module.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if fm:
+            name = _clean_app_name(str(fm.localizedName()))
+            pid = fm.processIdentifier()
+    titles: list[str] = []
+    if pid is not None:
+        titles = [w["name"] for w in _cg_onscreen_windows() if w.get("pid") == pid and w.get("name")]
+        ax_title = _ax_focused_window_title(pid)
+        if ax_title and ax_title not in titles:
+            titles.append(ax_title)
+    return name, pid, titles
+
+
+def _title_candidates(title: str) -> list[str]:
+    clean = _clean_app_name(title)
+    if not clean:
+        return []
+    out: list[str] = []
+    for base in [clean, _APP_ALIASES.get(clean.casefold(), "")]:
+        if base and base not in out:
+            out.append(base)
+    for part in re.split(r"\s+(?:-|—|\||:)\s+", clean):
+        p = _clean_app_name(part)
+        if len(p) >= 2:
+            if p not in out:
+                out.append(p)
+            aliased = _APP_ALIASES.get(p.casefold(), "")
+            if aliased and aliased not in out:
+                out.append(aliased)
+    return out
+
+
+def _matches_target(wanted: str, app_name: str, window_titles: list[str] | tuple[str, ...] = ()) -> bool:
+    cands = _title_candidates(wanted)
+    if not cands:
+        return True
+    app_clean = _clean_app_name(app_name)
+    app_cf = app_clean.casefold()
+    win_cfs = [_clean_app_name(t).casefold() for t in window_titles if _clean_app_name(t)]
+    for cand in cands:
+        cand_cf = cand.casefold()
+        if app_cf and (cand_cf in app_cf or (len(app_cf) >= 3 and re.search(rf"(?<!\w){re.escape(app_cf)}(?!\w)", cand_cf))):
+            return True
+        if any(cand_cf in wt for wt in win_cfs):
+            return True
+    return False
 
 
 def _looks_like_web_target(target: str) -> bool:
@@ -169,6 +404,8 @@ def _looks_like_web_target(target: str) -> bool:
         return False
     host = target.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
     if "." not in host or ".." in target:
+        return False
+    if target.casefold() == "zoom.us":
         return False
     ext = "." + host.rsplit(".", 1)[-1].casefold()
     if ext in _DOC_EXTS:
@@ -178,14 +415,40 @@ def _looks_like_web_target(target: str) -> bool:
 
 
 def require_front(title):
-    if title:
-        import AppKit
-        _pump_runloop(0.05)
-        name = _clean_app_name(AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().localizedName())
-        clean = _clean_app_name(title)
-        resolved = _APP_ALIASES.get(clean.casefold(), clean)
-        if clean.casefold() not in name.casefold() and resolved.casefold() not in name.casefold():
-            raise ValueError("Focus the requested app first.")
+    if not title:
+        return
+    import AppKit
+    front_name, _, front_wins = _frontmost_app_info(AppKit)
+    if _matches_target(title, front_name, front_wins):
+        return
+
+    # Auto-focus matching open app/window if running in background on real macOS.
+    if not _is_fake_appkit(AppKit):
+        ws = AppKit.NSWorkspace.sharedWorkspace()
+        apps = [p for p in ws.runningApplications() if p.activationPolicy() == 0]
+        target_app = None
+        for p in apps:
+            if _matches_target(title, str(p.localizedName())):
+                target_app = p
+                break
+        if target_app is None:
+            for w in _cg_onscreen_windows():
+                if _matches_target(title, w.get("owner", ""), [w.get("name", "")]):
+                    pid = w.get("pid")
+                    target_app = next((p for p in apps if p.processIdentifier() == pid), None)
+                    if target_app is not None:
+                        break
+        if target_app is not None:
+            if _activate_app(target_app, AppKit):
+                front_name, _, front_wins = _frontmost_app_info(AppKit)
+                if _matches_target(title, front_name, front_wins):
+                    return
+            raise ValueError(f"Focus the requested app first: could not activate '{_clean_app_name(title)}' (frontmost is '{front_name or 'none'}').")
+
+    raise ValueError(
+        f"Focus the requested app first: '{_clean_app_name(title)}' does not match an open app/window "
+        f"(frontmost is '{front_name or 'none'}'). Pass the app name like '{front_name}' or omit window_title."
+    )
 
 
 def labels(title):
@@ -209,7 +472,14 @@ def labels(title):
 
 @desktop
 def list_ui_elements(window_title=""):
-    return dict(ok=True,elements=list(labels(window_title))[:200])
+    ocr_items = list(labels(window_title))
+    if getattr(input_gui(), "__name__", "") == "pyautogui":
+        seen = {e["text"].casefold() for e in ocr_items}
+        for ax_item in _ax_elements(window_title):
+            if ax_item["text"].casefold() not in seen:
+                ocr_items.append(ax_item)
+                seen.add(ax_item["text"].casefold())
+    return dict(ok=True, elements=ocr_items[:200])
 
 
 @desktop
@@ -230,12 +500,16 @@ def _ax_elements(window_title=""):
         if wanted:
             for p in ws.runningApplications():
                 if p.activationPolicy() == 0:
-                    nm = _clean_app_name(str(p.localizedName())).casefold()
-                    if nm == wanted or clean.casefold() in nm or wanted in nm:
+                    nm = _clean_app_name(str(p.localizedName()))
+                    if _matches_target(clean, nm):
                         target_app = p
                         break
         if target_app is None:
-            target_app = ws.frontmostApplication()
+            _, front_pid, _ = _frontmost_app_info(AppKit)
+            if front_pid is not None:
+                target_app = next((p for p in ws.runningApplications() if p.processIdentifier() == front_pid), None)
+            if target_app is None:
+                target_app = ws.frontmostApplication()
         if target_app is None:
             return []
         app_el = ax.AXUIElementCreateApplication(target_app.processIdentifier())
@@ -412,47 +686,188 @@ def clipboard_action(action="get",text=""):
     return dict(ok=True)
 
 
+def _ensure_app_focused(app_name: str, matched_path: Path | None = None, timeout_s: float = 1.8) -> dict:
+    import AppKit
+    deadline = time.monotonic() + timeout_s
+    target_path_str = str(matched_path) if matched_path else ""
+    while time.monotonic() < deadline:
+        front_name, _, front_wins = _frontmost_app_info(AppKit)
+        if _matches_target(app_name, front_name, front_wins):
+            return {"frontmost": front_name, "focused": True}
+        ws = AppKit.NSWorkspace.sharedWorkspace()
+        apps = [p for p in ws.runningApplications() if p.activationPolicy() == 0]
+        candidate = None
+        for p in apps:
+            if target_path_str and hasattr(p, "bundleURL") and p.bundleURL() and str(p.bundleURL().path()) == target_path_str:
+                candidate = p
+                break
+            if _matches_target(app_name, str(p.localizedName())):
+                candidate = p
+                break
+        if candidate is not None and _activate_app(candidate, AppKit):
+            front_name, _, _ = _frontmost_app_info(AppKit)
+            return {"frontmost": front_name, "focused": True}
+        _pump_runloop(0.1)
+    front_name, _, front_wins = _frontmost_app_info(AppKit)
+    return {"frontmost": front_name, "focused": _matches_target(app_name, front_name, front_wins)}
+
+
 @desktop
 def open_app_or_file(target,verify_screen=True):
     target = _clean_app_name(target)
     parsed = urlsplit(target)
-    if parsed.scheme in ("http", "https") and parsed.hostname:
+    pane_url = _SETTINGS_PANES.get(target.casefold())
+    ws_prefix = "/data/college_workspace"
+    is_app_launch = False
+    requested_app = ""
+    matched_path: Path | None = None
+
+    if (parsed.scheme in ("http", "https") and parsed.hostname) or target.casefold().startswith("x-apple.systempreferences:"):
         args = [target]
+    elif pane_url:
+        args = [pane_url]
     elif target.casefold().endswith(".app") and "/" not in target and ".." not in target:
         app_name = target[:-4].strip()
-        args = ["-a", _APP_ALIASES.get(app_name.casefold(), app_name)]
+        requested_app = _APP_ALIASES.get(app_name.casefold(), app_name)
+        args = ["-a", requested_app]
+        is_app_launch = True
     elif _looks_like_web_target(target):
         args = [f"https://{target}"]
-    elif "/" in target or "." in target:
-        path = workspace.resolve(target)
-        if not path.is_file() or path.suffix.lower() not in ".txt .pdf .docx .xlsx .pptx .png .jpg .jpeg .md .csv".split():
-            raise ValueError("Choose a workspace document.")
+    elif (
+        target.casefold() in _WS_ALIASES
+        or (target.casefold() in _WS_SUBFOLDER_ALIASES and (workspace.root() / _WS_SUBFOLDER_ALIASES[target.casefold()]).is_dir())
+        or target == ws_prefix
+        or target.startswith(ws_prefix + "/")
+        or (("/" in target or "." in target) and target.casefold() != "zoom.us")
+    ):
+        if target.casefold() in _WS_ALIASES:
+            ws_target = "."
+        elif target.casefold() in _WS_SUBFOLDER_ALIASES:
+            ws_target = _WS_SUBFOLDER_ALIASES[target.casefold()]
+        elif target == ws_prefix or target.startswith(ws_prefix + "/"):
+            ws_target = target[len(ws_prefix):].lstrip("/") or "."
+        else:
+            ws_target = target
+        path = workspace.resolve(ws_target)
+        if not (path.is_dir() or (path.is_file() and path.suffix.lower() in _OPEN_DOC_EXTS)):
+            raise ValueError("Choose a workspace document or folder.")
         args = [str(path)]
     elif target and not target.startswith("-"):
-        args = ["-a", _APP_ALIASES.get(target.casefold(), target)]
+        requested_app = _APP_ALIASES.get(target.casefold(), target)
+        args = ["-a", requested_app]
+        is_app_launch = True
     else:
         raise ValueError("Invalid app name")
-    subprocess.run(["/usr/bin/open",*args],check=True,timeout=10)
+
+    opened_label = args[-1]
+    try:
+        subprocess.run(["/usr/bin/open", *args], check=True, timeout=10)
+    except subprocess.CalledProcessError as exc:
+        if not is_app_launch:
+            raise ValueError(f"Could not open '{target}': {exc}") from exc
+        stem, bundle_path, close = _find_installed_app_bundle(requested_app)
+        if bundle_path is None:
+            hint = f" Similar installed apps: {', '.join(close)}." if close else ""
+            raise ValueError(
+                f"Application '{requested_app}' is not installed on this Mac.{hint} "
+                "For web services, call open_app_or_file with an HTTPS URL (e.g. 'open.spotify.com')."
+            ) from exc
+        subprocess.run(["/usr/bin/open", str(bundle_path)], check=True, timeout=10)
+        matched_path = bundle_path
+        requested_app = stem
+        opened_label = stem
+
     _pump_runloop(0.25)
-    return dict(ok=True,target=target,opened=args[-1])
+    extra: dict = {}
+    if _is_real_mac_runtime():
+        if is_app_launch and requested_app:
+            extra = _ensure_app_focused(requested_app, matched_path=matched_path)
+        else:
+            front_name, _, _ = _frontmost_app_info()
+            if front_name:
+                extra = {"frontmost": front_name}
+    return dict(ok=True, target=target, opened=opened_label, **extra)
 
 
 def _activate_app(app, app_module):
+    if hasattr(app, "isHidden") and hasattr(app, "unhide") and app.isHidden():
+        try:
+            app.unhide()
+        except Exception:
+            pass
     ok = bool(app.activateWithOptions_(app_module.NSApplicationActivateIgnoringOtherApps))
     if not hasattr(app, "isActive"):
         return ok
+    pid = app.processIdentifier() if hasattr(app, "processIdentifier") else None
+    real_mac = _is_real_mac_runtime() and not _is_fake_appkit(app_module)
+
+    def _is_now_front() -> bool:
+        if real_mac and pid is not None:
+            _, fpid = _lsappinfo_frontmost()
+            if fpid is not None:
+                return fpid == pid
+        return bool(app.isActive())
+
     for _ in range(10):
         _pump_runloop(0.05)
-        if app.isActive():
+        if _is_now_front():
             return True
+
+    bundle_path = ""
+    if hasattr(app, "bundleURL") and app.bundleURL():
+        try:
+            bundle_path = str(app.bundleURL().path() or "")
+        except Exception:
+            bundle_path = ""
     name = _clean_app_name(str(app.localizedName()))
-    if name:
-        subprocess.run(["/usr/bin/open", "-a", name], check=False, timeout=5)
+    open_args = ["/usr/bin/open", bundle_path] if bundle_path else (["/usr/bin/open", "-a", name] if name else None)
+    if open_args:
+        subprocess.run(open_args, check=False, timeout=5)
         for _ in range(14):
             _pump_runloop(0.05)
-            if app.isActive():
+            if _is_now_front():
                 return True
-    return bool(app.isActive())
+    return _is_now_front()
+
+
+def _find_running_app(window_title: str, apps: list, allow_front_if_empty: bool = False, app_module=None):
+    clean = _clean_app_name(window_title)
+    if not clean:
+        if not allow_front_if_empty:
+            return []
+        front_name, front_pid, _ = _frontmost_app_info(app_module)
+        if front_pid is not None:
+            by_pid = [p for p in apps if hasattr(p, "processIdentifier") and p.processIdentifier() == front_pid]
+            if by_pid:
+                return by_pid
+        if front_name:
+            by_name = [p for p in apps if _clean_app_name(str(p.localizedName())).casefold() == front_name.casefold()]
+            if by_name:
+                return by_name
+        non_finder = [p for p in apps if _clean_app_name(str(p.localizedName())) != "Finder"]
+        return non_finder[:1] or apps[:1]
+
+    wanted = _APP_ALIASES.get(clean.casefold(), clean).casefold()
+    exact = [p for p in apps if wanted == _clean_app_name(str(p.localizedName())).casefold()]
+    if exact:
+        return exact
+    sub_matches = [
+        p for p in apps
+        if clean.casefold() in _clean_app_name(str(p.localizedName())).casefold()
+        or wanted in _clean_app_name(str(p.localizedName())).casefold()
+    ]
+    if len(sub_matches) == 1:
+        return sub_matches
+    composite = [p for p in apps if _matches_target(clean, str(p.localizedName()))]
+    if composite:
+        return composite
+    for w in _cg_onscreen_windows():
+        if _matches_target(clean, w.get("owner", ""), [w.get("name", "")]):
+            pid = w.get("pid")
+            by_pid = [p for p in apps if hasattr(p, "processIdentifier") and p.processIdentifier() == pid]
+            if by_pid:
+                return by_pid
+    return sub_matches
 
 
 @desktop
@@ -468,25 +883,20 @@ def manage_window(action,window_title="",verify_screen=True):
             if _clean_app_name(str(app.localizedName()))!="Finder":
                 app.hide()
         return dict(ok=True)
-    clean = _clean_app_name(window_title)
-    wanted = _APP_ALIASES.get(clean.casefold(), clean).casefold()
-    matches = [p for p in apps if wanted and wanted==_clean_app_name(str(p.localizedName())).casefold()]
-    if not matches and clean:
-        sub_matches = [
-            p for p in apps
-            if clean.casefold() in _clean_app_name(str(p.localizedName())).casefold()
-            or wanted in _clean_app_name(str(p.localizedName())).casefold()
-        ]
-        if len(sub_matches)==1:
-            matches = sub_matches
-    if len(matches)!=1:
+    matches = _find_running_app(
+        window_title,
+        apps,
+        allow_front_if_empty=action in ("focus", "close", "minimize", "maximize"),
+        app_module=a,
+    )
+    if len(matches) < 1:
         raise ValueError("Specify one exact app name from list.")
     app = matches[0]
     if action=="focus":
         if not _activate_app(app, a):
             raise ValueError("Could not focus app.")
         return dict(ok=True)
-    if hasattr(app, "isActive") and not app.isActive():
+    if hasattr(app, "isActive"):
         if not _activate_app(app, a):
             raise ValueError("Focus this app first.")
     if action in ("close","minimize"):
