@@ -131,16 +131,152 @@ def capture_preview_frame(max_width=1024,quality=65):
         return None
 
 
+_ORIG_CAPTURE_PREVIEW = None
+_ORIG_FRAME = None
+
+
+def _capture_dir_is_overridden() -> bool:
+    return SCREENSHOT_DIR != DATA_DIR / "screenshots"
+
+
+def _mac_screenshot_dir() -> Path:
+    """Resolve the active macOS screenshot destination folder (or test SCREENSHOT_DIR)."""
+    if _is_real_mac_runtime() and not _capture_dir_is_overridden():
+        try:
+            proc = _ORIG_SUBPROCESS_RUN(
+                ["/usr/bin/defaults", "read", "com.apple.screencapture", "location"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            raw = (proc.stdout or "").strip()
+            if raw:
+                loc = Path(os.path.expanduser(raw))
+                if loc.is_dir():
+                    return loc
+        except Exception:
+            pass
+        desktop_dir = Path.home() / "Desktop"
+        if desktop_dir.is_dir():
+            return desktop_dir
+    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    return SCREENSHOT_DIR
+
+
+def _next_screenshot_path(folder: Path, ext: str = "png") -> Path:
+    stamp = time.strftime("%Y-%m-%d at %H.%M.%S")
+    stem = f"CRUCI Screenshot {stamp}"
+    cand = folder / f"{stem}.{ext}"
+    idx = 2
+    while cand.exists():
+        cand = folder / f"{stem} ({idx}).{ext}"
+        idx += 1
+    return cand
+
+
+def _resolve_screenshot_target(target: str) -> Path | None:
+    """Allow opening the macOS screenshots folder or a regular image inside it safely."""
+    clean = _clean_app_name(target)
+    if not clean:
+        return None
+    cf = clean.casefold()
+    sc_dir = _mac_screenshot_dir()
+    if cf in {"screenshots", "screenshot folder", "screenshots folder"}:
+        return sc_dir
+    if cf in {"last screenshot", "latest screenshot", "recent screenshot"}:
+        imgs = [
+            p for p in sc_dir.iterdir()
+            if not p.is_symlink() and p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg"}
+        ] if sc_dir.is_dir() else []
+        if not imgs:
+            raise ValueError(f"No screenshots found in {sc_dir}.")
+        return max(imgs, key=lambda p: p.stat().st_mtime)
+
+    expanded = Path(os.path.expanduser(clean))
+    if not expanded.is_absolute():
+        if "/" in clean or "\\" in clean or ".." in clean:
+            return None
+        cand = sc_dir / clean
+        if cand.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+            return None
+    else:
+        cand = expanded
+
+    allowed_roots = [sc_dir.resolve(), SCREENSHOT_DIR.resolve()]
+    if cand.is_symlink():
+        return None
+    try:
+        resolved = cand.resolve(strict=False)
+    except OSError:
+        return None
+    if not any(resolved == root_dir or resolved.is_relative_to(root_dir) for root_dir in allowed_roots):
+        return None
+    if resolved.is_dir():
+        return resolved
+    if resolved.is_file() and resolved.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+        return resolved
+    raise ValueError("Screenshot file does not exist.")
+
+
 @desktop
-def capture_screenshot(max_width=1280,quality=75,include_ocr=True):
-    result = capture_preview_frame(max_width,quality)
-    if not result:
-        return dict(ok=False,error="Check Screen Recording permission and restart CRUCI.")
-    result.pop("thumb")
-    result.pop("jpeg_bytes")
+def capture_screenshot(max_width=1280, quality=75, include_ocr=True, save_file=True):
+    saved_info: dict[str, str] = {}
+    result = None
+    unmocked_capture = (
+        capture_preview_frame is _ORIG_CAPTURE_PREVIEW
+        and frame is _ORIG_FRAME
+    )
+    if save_file and _is_real_mac_runtime() and unmocked_capture:
+        try:
+            from PIL import Image
+
+            png_bytes = _capture_screen_bytes("png")
+            img = Image.open(io.BytesIO(png_bytes))
+            img.load()
+            rgb = img.convert("RGB")
+            rgb.thumbnail((max_width, 4096))
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=quality)
+            jpg_bytes = buf.getvalue()
+            out_dir = _mac_screenshot_dir()
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = _next_screenshot_path(out_dir, "png")
+            out_path.write_bytes(png_bytes)
+            saved_info = {
+                "saved_path": str(out_path),
+                "saved_folder": str(out_dir),
+                "saved_name": out_path.name,
+            }
+            result = dict(
+                base64_jpeg=base64.b64encode(jpg_bytes).decode(),
+                original_resolution="%dx%d" % tuple(gui().size()),
+            )
+        except Exception:
+            result = None
+    if result is None:
+        result = capture_preview_frame(max_width, quality)
+        if not result:
+            return dict(ok=False, error="Check Screen Recording permission and restart CRUCI.")
+        result.pop("thumb", None)
+        raw_bytes = result.pop("jpeg_bytes", None)
+        if save_file and raw_bytes:
+            out_dir = _mac_screenshot_dir()
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = _next_screenshot_path(out_dir, "jpg")
+            out_path.write_bytes(raw_bytes)
+            saved_info = {
+                "saved_path": str(out_path),
+                "saved_folder": str(out_dir),
+                "saved_name": out_path.name,
+            }
     if include_ocr:
-        result["ocr_text"] = read_screen_text().get("text","")
-    return dict(ok=True,**result)
+        result["ocr_text"] = read_screen_text().get("text", "")
+    return dict(ok=True, **saved_info, **result)
+
+
+_ORIG_CAPTURE_PREVIEW = capture_preview_frame
+_ORIG_FRAME = frame
 
 
 _INVISIBLE_CHARS = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\ufeff"), None)
@@ -935,6 +1071,8 @@ def open_app_or_file(target,verify_screen=True):
         is_app_launch = True
     elif _looks_like_web_target(target):
         args = [f"https://{target}"]
+    elif (shot_target := _resolve_screenshot_target(target)) is not None:
+        args = [str(shot_target)]
     elif (
         target.casefold() in _WS_ALIASES
         or (target.casefold() in _WS_SUBFOLDER_ALIASES and (workspace.root() / _WS_SUBFOLDER_ALIASES[target.casefold()]).is_dir())

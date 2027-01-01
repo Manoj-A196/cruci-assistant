@@ -262,3 +262,40 @@ def test_onboarding(monkeypatch):
     v.get_password.return_value = v.set_password.call_args.args[2]
     assert initial==launch.credentials(v)
     assert initial["NVIDIA_API_KEY"]=="two"
+
+
+def test_capture_screenshot_saves_and_opens(control, monkeypatch, tmp_path):
+    shots_dir = tmp_path / "screenshots"
+    monkeypatch.setattr(mac, "SCREENSHOT_DIR", shots_dir)
+    monkeypatch.setattr(mac, "_is_real_mac_runtime", lambda: False)
+    fake_shot = {
+        "jpeg_bytes": b"fake-jpeg-data",
+        "base64_jpeg": "ZmFrZS1qcGVn",
+        "original_resolution": "1440x900",
+        "thumb": b"x" * 576,
+    }
+    monkeypatch.setattr(mac, "capture_preview_frame", lambda w, q: dict(fake_shot))
+
+    saved = mac.capture_screenshot(include_ocr=False, save_file=True)
+    assert saved["ok"] is True
+    assert Path(saved["saved_path"]).exists()
+    assert Path(saved["saved_path"]).parent == shots_dir
+    assert Path(saved["saved_path"]).read_bytes() == b"fake-jpeg-data"
+
+    # Silent inspection skips saving extra files
+    before = list(shots_dir.iterdir())
+    inspected = mac.capture_screenshot(include_ocr=False, save_file=False)
+    assert inspected["ok"] is True
+    assert "saved_path" not in inspected
+    assert list(shots_dir.iterdir()) == before
+
+    # open_app_or_file supports 'screenshots', 'latest screenshot', and saved paths safely
+    run = Mock()
+    monkeypatch.setattr(mac.subprocess, "run", run)
+    assert mac.open_app_or_file("screenshots")["ok"] is True
+    assert run.call_args.args[0] == ["/usr/bin/open", str(shots_dir)]
+    assert mac.open_app_or_file("latest screenshot")["ok"] is True
+    assert run.call_args.args[0] == ["/usr/bin/open", saved["saved_path"]]
+    assert mac.open_app_or_file(saved["saved_path"])["ok"] is True
+    assert run.call_args.args[0] == ["/usr/bin/open", saved["saved_path"]]
+    assert not mac.open_app_or_file("/etc/passwd")["ok"]

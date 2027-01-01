@@ -334,7 +334,7 @@ async def handle_live_websocket(
                             else:
                                 rpc = await pc_bridge.call_remote_tool(
                                     "capture_screenshot",
-                                    {"max_width": 1440, "quality": 78, "include_ocr": False},
+                                    {"max_width": 1440, "quality": 78, "include_ocr": False, "save_file": False},
                                     device_id=remote_dev.device_id,
                                     timeout_s=10.0,
                                 )

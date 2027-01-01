@@ -511,3 +511,43 @@ def test_cloud_bridge_multi_device_rpc_and_auto_stream(tmp_path: Path, monkeypat
         assert pc_bridge._DEVICES == {}
 
 
+def test_capture_screenshot_ui_event_keeps_telemetry_clean(tmp_path: Path, monkeypatch):
+    import asyncio
+    from backend.services import pc_bridge
+    from backend.tools import registry
+
+    db_file = tmp_path / "shot_events.db"
+    database.init_db(db_file)
+    monkeypatch.setattr(database, "DB_PATH", db_file)
+    monkeypatch.setattr(pc_bridge, "local_desktop_available", lambda: True)
+    monkeypatch.setattr(pc_bridge, "has_remote_active_device", lambda device_id="": False)
+    monkeypatch.setitem(
+        registry.TOOL_MAP,
+        "capture_screenshot",
+        lambda **kw: {
+            "ok": True,
+            "base64_jpeg": "ZmFrZS1qcGVn",
+            "original_resolution": "1440x900",
+            "saved_path": str(tmp_path / "CRUCI Screenshot 2027-01-01.png"),
+            "saved_name": "CRUCI Screenshot 2027-01-01.png",
+        },
+    )
+
+    events: list[dict] = []
+    registry.set_event_broadcaster(lambda ev: events.append(ev))
+    try:
+        res = asyncio.run(registry.execute_tool("capture_screenshot", {"save_file": True}, channel="live"))
+    finally:
+        registry.set_event_broadcaster(None)
+
+    assert res["ok"] is True
+    assert res["_attach_jpeg_b64"] == "ZmFrZS1qcGVn"
+    tool_res_ev = [e for e in events if e.get("type") == "tool_result"][-1]
+    assert tool_res_ev["screenshot_b64"] == "ZmFrZS1qcGVn"
+    assert tool_res_ev["saved_name"] == "CRUCI Screenshot 2027-01-01.png"
+    assert tool_res_ev["result"] == {"ok": True}
+    acts = database.get_recent_activity(limit=5, db_path=db_file, local_first=True)
+    assert "ZmFrZS1qcGVn" not in str(acts)
+
+
+

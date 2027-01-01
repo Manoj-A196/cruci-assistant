@@ -280,7 +280,7 @@
       wrap.innerHTML = extraHtml;
       div.appendChild(wrap);
     }
-    if (role === "tool" && text.length > 170) {
+    if (role === "tool" && text.length > 170 && !extraHtml) {
       const details=document.createElement("details"), label=document.createElement("summary");
       label.textContent="Tool details";
       details.append(label,...div.childNodes); div.append(details);
@@ -670,8 +670,8 @@
           let extra = "";
           if (msg.screenshot_b64) {
             const url = "data:image/jpeg;base64," + msg.screenshot_b64;
-            updateScreenPreview(url, msg.result?.original_resolution);
-            extra = `<img class="inline-shot" src="${url}" alt="Mac Screen" />`;
+            updateScreenPreview(url, msg.result?.original_resolution || msg.original_resolution);
+            extra = buildScreenshotHtml(msg.screenshot_b64, msg.saved_path, msg.saved_name);
           }
           const summary = JSON.stringify(msg.result || {}).slice(0, 320);
           const icon = msg.status === "ok" ? "✅" : "❌";
@@ -870,6 +870,14 @@
       if (data.tool_events) {
         for (const ev of data.tool_events) {
           appendMsg("tool", `⚙️ ${ev.tool}: ${JSON.stringify(ev.result || {}).slice(0, 260)}`);
+        }
+      }
+      if (data.screenshots && data.screenshots.length) {
+        for (const s of data.screenshots) {
+          if (!s.screenshot_b64) continue;
+          updateScreenPreview("data:image/jpeg;base64," + s.screenshot_b64, s.original_resolution);
+          const label = s.saved_name ? `📸 Screenshot: ${s.saved_name}` : "📸 Screenshot";
+          appendMsg("tool", label, buildScreenshotHtml(s.screenshot_b64, s.saved_path, s.saved_name));
         }
       }
       appendMsg("cruci", data.reply || "(Done)");
@@ -1467,6 +1475,15 @@
     const rand = Math.random().toString(36).slice(2, 8);
     $("ntfy-topic-input").value = `cruci-${rand}`;
   });
+
+  function buildScreenshotHtml(b64, savedPath = "", savedName = "") {
+    const cleanB64 = String(b64 || "").replace(/[^A-Za-z0-9+/=]/g, "");
+    if (!cleanB64) return "";
+    const url = "data:image/jpeg;base64," + cleanB64;
+    const dlName = (savedName || "CRUCI-screenshot").replace(/\.png$/i, "") + ".jpg";
+    const locNote = savedPath ? `<span class="shot-path">Saved on Mac: ${escapeHtml(savedPath)}</span>` : "";
+    return `<img class="inline-shot" src="${url}" alt="Mac Screen" /><div class="shot-meta">${locNote}<a class="shot-dl" href="${url}" download="${escapeHtml(dlName)}">Download image</a></div>`;
+  }
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

@@ -361,6 +361,24 @@ button:active { transform: scale(0.97); }
   border-radius: 8px;
   border: 1px solid var(--border);
 }
+.shot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+.shot-path {
+  word-break: break-all;
+}
+.shot-dl {
+  color: #7dd3fc;
+  text-decoration: underline;
+  font-weight: 600;
+}
 
 .text-composer {
   display: flex;

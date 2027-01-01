@@ -544,8 +544,8 @@ async def api_pc_status(device_id: str = "") -> dict[str, Any]:
 async def api_pc_screenshot(device_id: str = "") -> dict[str, Any]:
     return await _run_pc_endpoint(
         "capture_screenshot",
-        {"max_width": 1280, "quality": 72, "include_ocr": False},
-        lambda: pc_tools.capture_screenshot(1280, 72, False),
+        {"max_width": 1280, "quality": 72, "include_ocr": False, "save_file": False},
+        lambda: pc_tools.capture_screenshot(1280, 72, False, False),
         device_id=device_id,
     )
 

@@ -81,11 +81,12 @@ def get_gemini_tools(
         ),
         types.FunctionDeclaration(
             name="capture_screenshot",
-            description="Capture desktop screenshot and OCR visible_text from active window.",
+            description="Capture a Mac screenshot, save a PNG file to the Mac's Screenshots folder when save_file=true (default), and return saved_path plus OCR text.",
             parameters={
                 "type": "OBJECT",
                 "properties": {
                     "max_width": {"type": "INTEGER", "description": "Max width px (default 1280)"},
+                    "save_file": {"type": "BOOLEAN", "description": "Save PNG file to the Mac's Screenshots folder (default true). Pass false when inspecting silently."},
                 },
             },
         ),
@@ -219,7 +220,7 @@ def get_gemini_tools(
         ),
         types.FunctionDeclaration(
             name="open_app_or_file",
-            description="Open a Mac/Dock app by name (e.g. 'WhatsApp', 'YouTube', 'Brave Browser', 'System Settings'), a workspace document, or a website URL/domain (e.g. 'https://youtube.com', 'zomato.com') in the default browser.",
+            description="Open a Mac/Dock app by name (e.g. 'WhatsApp', 'YouTube', 'Brave Browser', 'System Settings', 'screenshots', 'latest screenshot'), a workspace document, or a website URL/domain (e.g. 'https://youtube.com', 'zomato.com') in the default browser.",
             parameters={
                 "type": "OBJECT",
                 "properties": {
@@ -589,6 +590,15 @@ async def execute_tool(
         "status": status,
         "result": public_receipt(safe_result),
     }
+    if status == "ok":
+        if raw_b64:
+            event_payload["screenshot_b64"] = raw_b64
+            if safe_result.get("original_resolution"):
+                event_payload["original_resolution"] = safe_result["original_resolution"]
+        if safe_result.get("saved_path"):
+            event_payload["saved_path"] = safe_result["saved_path"]
+        if safe_result.get("saved_name"):
+            event_payload["saved_name"] = safe_result["saved_name"]
     await _emit_event(event_payload)
 
     # Return small screenshot_b64 inside special key only if caller wants to attach image frame

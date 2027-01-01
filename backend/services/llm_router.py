@@ -423,6 +423,7 @@ async def run_agentic_turn(
 
     work_messages = list(messages)
     tool_events: list[dict[str, Any]] = []
+    inline_shots: list[dict[str, str]] = []
     used_provider = providers[0]
     used_model = ""
     fallback_used = False
@@ -461,7 +462,7 @@ async def run_agentic_turn(
         work_messages.append(step_res["assistant_msg"])
         fn_calls = step_res.get("tool_calls") or []
         if not fn_calls:
-            return {
+            out: dict[str, Any] = {
                 "ok": True,
                 "reply": ("Pending approval. Open Assistant > Review to inspect the proposed changes."
                           if any(e["result"].get("status")=="pending" for e in tool_events)
@@ -471,10 +472,22 @@ async def run_agentic_turn(
                 "model": used_model,
                 "fallback_used": fallback_used,
             }
+            if inline_shots:
+                out["screenshots"] = inline_shots
+            return out
 
         for tc in fn_calls:
             res = await execute_tool(tc["name"], tc["args"], channel=channel)
-            res.pop("_attach_jpeg_b64", None)
+            shot_b64 = res.pop("_attach_jpeg_b64", None)
+            if shot_b64 and res.get("ok", True):
+                inline_shots.append(
+                    {
+                        "screenshot_b64": str(shot_b64),
+                        "saved_path": str(res.get("saved_path") or ""),
+                        "saved_name": str(res.get("saved_name") or ""),
+                        "original_resolution": str(res.get("original_resolution") or ""),
+                    }
+                )
             compact_res = compact_tool_result(res)
             from backend.tools.registry import public_receipt
             tool_events.append({"tool": tc["name"], "args": {}, "result": public_receipt(res)})
