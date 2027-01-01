@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -260,12 +261,15 @@ async def run_forever(ws_url: str, device_name: str) -> None:
     """Keep the Mac bridge connected with bounded exponential backoff on disconnects."""
     backoff = 1.0
     while True:
+        started = time.monotonic()
         try:
             await _run_session(ws_url, device_name)
             backoff = 1.0
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            if time.monotonic() - started >= 10.0:
+                backoff = 1.0
             print(f"Bridge disconnected ({exc}). Retrying in {backoff:.0f}s...")
         await asyncio.sleep(backoff)
         backoff = min(20.0, backoff * 1.5)
