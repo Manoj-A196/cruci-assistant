@@ -56,9 +56,9 @@ def _build_live_config(
     elif prefs.language_mode == "english":
         speech_kwargs["language_code"] = "en-US"
 
-    tl = (getattr(prefs, "thinking_level", "low") or "low").lower().strip()
-    if tl in ("", "none"):
-        tl = "low"
+    tl = (getattr(prefs, "thinking_level", "minimal") or "minimal").lower().strip()
+    if tl == "none":
+        tl = "minimal"
     use_bg_thinking = tl in ("low", "medium", "high")
 
     kwargs: dict[str, Any] = {

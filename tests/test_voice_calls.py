@@ -91,8 +91,8 @@ def test_live_thinking_upgrade_and_blocking():
     from backend.config import AssistantPreferences
     from backend.services.gemini_live import _build_live_config
 
-    assert AssistantPreferences().thinking_level == "low"
+    assert AssistantPreferences().thinking_level == "minimal"
     prefs = AssistantPreferences(thinking_level="none")
     cfg = _build_live_config(prefs, "test")
-    assert str(cfg.thinking_config.thinking_level).lower().endswith("low")
-    assert all(d.behavior is None for d in cfg.tools[0].function_declarations)
+    assert str(cfg.thinking_config.thinking_level).lower().endswith("minimal")
+    assert all(str(d.behavior).endswith("BLOCKING") for d in cfg.tools[0].function_declarations)
